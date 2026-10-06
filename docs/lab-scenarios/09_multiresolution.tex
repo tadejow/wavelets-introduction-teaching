@@ -1,0 +1,499 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\setlength{\emergencystretch}{3em}
+% The notebook cells of this week contain the characters omega, pi and a superscript 2.
+\lstset{literate={ą}{{\k{a}}}1 {ć}{{\'c}}1 {ę}{{\k{e}}}1 {ł}{{\l{}}}1
+           {ń}{{\'n}}1 {ó}{{\'o}}1 {ś}{{\'s}}1 {ź}{{\'z}}1 {ż}{{\.z}}1
+           {Ą}{{\k{A}}}1 {Ć}{{\'C}}1 {Ę}{{\k{E}}}1 {Ł}{{\L{}}}1
+           {Ń}{{\'N}}1 {Ó}{{\'O}}1 {Ś}{{\'S}}1 {Ź}{{\'Z}}1 {Ż}{{\.Z}}1
+           {×}{{$\times$}}1 {→}{{$\to$}}1 {–}{{--}}1 {≈}{{$\approx$}}1
+           {ω}{{$\omega$}}1 {π}{{$\pi$}}1 {²}{{$^2$}}1}
+\ustawzajecia{9}{Analiza wielorozdzielcza: filtry Haara i Daubechies}{wavelets\_lab.mra}{notebooks/09\_multiresolution.ipynb}
+
+\begin{document}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item zna definicję analizy wielorozdzielczej (MRA): ciąg zagnieżdżonych przestrzeni $V_j$, funkcja skalująca $\varphi$, przestrzenie detali $W_j$;
+  \item rozumie przykład Haara: $V_j$ to funkcje stałe na przedziałach długości $2^{-j}$, a rzut $P_j f$ to średnia $f$ na każdym przedziale;
+  \item zapisuje równanie skalujące $\varphi(x) = \sqrt2\sum_n h[n]\varphi(2x-n)$ i wie, skąd biorą się warunki $\sum_n h[n] = \sqrt2$ i $\sum_n h[n]h[n+2k] = \delta_k$;
+  \item buduje filtr górnoprzepustowy (falkowy) $g$ z dolnoprzepustowego $h$ jako filtr lustrzany (QMF);
+  \item zna odpowiedź częstotliwościową $m_0(\omega)$ i warunek $|m_0(\omega)|^2 + |m_0(\omega+\pi)|^2 = 1$;
+  \item porównuje odpowiedzi filtrów Haara i Daubechies \kod{db2}, \kod{db4}, \kod{db8} i rozumie podział pasma na dwie połowy;
+  \item korzysta z obiektu \kod{pywt.Wavelet} i jego atrybutów (\kod{rec\_lo}, \kod{rec\_hi}, \kod{dec\_lo}, \kod{dec\_hi}, \kod{vanishing\_moments\_psi} i inne);
+  \item pisze funkcje modułu \kod{wavelets\_lab.mra}:\\ \kod{haar\_filter}, \kod{quadrature\_mirror}, \kod{is\_orthonormal\_filter}, \kod{frequency\_response}, \kod{wavelet\_filters}.
+\end{itemize}
+Pozostałe funkcje modułu \kod{mra} (\kod{daubechies\_filter}, \kod{cascade}, \kod{packet\_energies}) należą do tygodnia 11 i dziś ich nie piszemy.
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--15 min & Teoria: definicja MRA, przykład Haara, rzut jako średnia, przestrzenie detali. \\
+15--25 min & Notebook: przybliżenia Haara $P_2 f$, $P_4 f$, $P_6 f$ zwykłymi operacjami NumPy. \\
+25--40 min & Teoria: równanie skalujące, filtr $h$, warunki ortonormalności, falka i filtr lustrzany $g$. \\
+40--55 min & Live coding: nagłówek \kod{mra.py}, \kod{haar\_filter}, \kod{quadrature\_mirror}, \kod{is\_orthonormal\_filter}; notebook: filtry Haara. \\
+55--70 min & Teoria i kod: $m_0(\omega)$, \kod{frequency\_response}, \kod{wavelet\_filters}; notebook: odpowiedzi Haar/db2/db4/db8, warunek lustrzany. \\
+70--80 min & Notebook: $h$ i $g$ razem, podział pasma na dwie połowy. \\
+80--90 min & Obiekt \kod{pywt.Wavelet("db3")} i jego atrybuty, sprawdzenie \kod{rec\_hi}; podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Analiza wielorozdzielcza (MRA)}
+Analiza wielorozdzielcza w $L^2(\mathbb R)$ to ciąg domkniętych podprzestrzeni
+\[
+  \dots\subset V_{-1}\subset V_0\subset V_1\subset V_2\subset\dots
+\]
+spełniających warunki:
+\begin{enumerate}
+  \item $\overline{\bigcup_j V_j} = L^2(\mathbb R)$ oraz $\bigcap_j V_j = \{0\}$;
+  \item $f(x)\in V_j \iff f(2x)\in V_{j+1}$ (przejście o poziom wyżej to dwukrotnie drobniejsza skala);
+  \item istnieje funkcja skalująca $\varphi\in V_0$, której przesunięcia całkowite $\varphi(x-k)$, $k\in\mathbb Z$, tworzą bazę ortonormalną $V_0$.
+\end{enumerate}
+Wtedy funkcje $\varphi_{j,k}(x) = 2^{j/2}\varphi(2^j x - k)$ tworzą bazę ortonormalną $V_j$ (czynnik $2^{j/2}$ zachowuje normę). $V_j$ to ,,świat oglądany z rozdzielczością $2^{-j}$''; im większe $j$, tym więcej szczegółów.
+
+\subsection{Przykład Haara i rzut jako średnia}
+Funkcja skalująca Haara to $\varphi = \mathbf 1_{[0,1)}$. Przestrzeń $V_j$ składa się z funkcji stałych na każdym przedziale $I_{j,k} = [k2^{-j}, (k+1)2^{-j})$. Rzut ortogonalny na $V_j$ to
+\[
+  P_j f = \sum_k \langle f, \varphi_{j,k}\rangle\,\varphi_{j,k}.
+\]
+Dla $x\in I_{j,k}$ tylko jeden składnik jest niezerowy, $\varphi_{j,k}(x) = 2^{j/2}$, i
+\[
+  P_j f(x) = 2^{j/2}\int_{I_{j,k}} f(y)\, 2^{j/2}\,dy = \frac{1}{|I_{j,k}|}\int_{I_{j,k}} f(y)\,dy ,
+\]
+czyli \textbf{średnia $f$ na przedziale}, do którego należy $x$. Na $[0,1)$ jest $2^j$ takich przedziałów. W notebooku funkcja jest spróbkowana w $1024$ punktach $x_n = n/1024$; przedział poziomu $j$ zawiera $1024/2^j$ próbek, a średnia z próbek przybliża całkę. Dla $j = 2, 4, 6$ są to bloki po $256$, $64$ i $16$ próbek.
+
+Dla funkcji gładkiej błąd rzutu Haara maleje jak $2^{-j}$: na przedziale długości $2^{-j}$ funkcja zmienia się o około $|f'|\cdot 2^{-j}$. Zwiększenie $j$ o $2$ zmniejsza błąd mniej więcej czterokrotnie.
+
+\subsection{Detale i przestrzenie $W_j$}
+Ponieważ $V_j\subset V_{j+1}$, możemy zapisać $V_{j+1} = V_j\oplus W_j$, gdzie $W_j$ to dopełnienie ortogonalne. Różnica dwóch kolejnych przybliżeń
+\[
+  P_{j+1} f - P_j f\in W_j
+\]
+to \textbf{detal} poziomu $j$: to, co widać w rozdzielczości $2^{-(j+1)}$, a czego nie widać w $2^{-j}$. Dla Haara na przedziale $I_{j,k}$ detal przyjmuje wartość $+d$ na lewej połowie i $-d$ na prawej, czyli jest wielokrotnością falki Haara
+\[
+  \psi = \mathbf 1_{[0,1/2)} - \mathbf 1_{[1/2,1)}
+\]
+przeskalowanej do tego przedziału. Funkcje $\psi_{j,k}(x) = 2^{j/2}\psi(2^jx-k)$ tworzą bazę ortonormalną $W_j$, a współczynniki $\langle f,\psi_{j,k}\rangle$ to właśnie \textbf{współczynniki falkowe}.
+
+\subsection{Równanie skalujące i filtr $h$}
+Ponieważ $\varphi\in V_0\subset V_1$, a $\{\sqrt2\varphi(2x-n)\}_n$ to baza ortonormalna $V_1$, istnieją liczby $h[n]$, że
+\[
+  \varphi(x) = \sqrt2\sum_n h[n]\,\varphi(2x-n),\qquad h[n] = \bigl\langle \varphi,\sqrt2\,\varphi(2\,\cdot - n)\bigr\rangle .
+\]
+To \textbf{równanie skalujące}; ciąg $h$ to \textbf{filtr dolnoprzepustowy}. Dla Haara $\mathbf 1_{[0,1)}(x) = \mathbf 1_{[0,1)}(2x) + \mathbf 1_{[0,1)}(2x-1)$, więc $h = [1, 1]/\sqrt2$.
+
+\textbf{Warunek 1: $\sum_n h[n] = \sqrt2$.} Całkujemy równanie skalujące: $\int\varphi = \sqrt2\sum_n h[n]\int\varphi(2x-n)\,dx = \sqrt2\sum_n h[n]\cdot\tfrac12\int\varphi$. Gdy $\int\varphi\ne 0$, wychodzi $\sum_n h[n] = \sqrt2$.
+
+\textbf{Warunek 2: $\sum_n h[n]\,h[n+2k] = \delta_k$.} Wstawiamy równanie skalujące do $\langle\varphi,\varphi(\cdot-k)\rangle = \delta_k$. Ponieważ $\varphi(x-k) = \sqrt2\sum_m h[m]\varphi(2x-2k-m)$, a funkcje $\sqrt2\varphi(2x-n)$ są ortonormalne, zostają tylko pary z $n = 2k+m$:
+\[
+  \delta_k = \sum_m h[m]\,h[m+2k] .
+\]
+Dla $k=0$ daje to $\sum_n h[n]^2 = 1$ (norma filtra $1$). Dla Haara: $\tfrac12+\tfrac12 = 1$, a dla $k\ne 0$ nie ma nakładających się wyrazów. Uwaga: przesunięcia są tylko \emph{parzyste} ($2k$), bo $\varphi(x-k)$ odpowiada przesunięciu o $2k$ na siatce $\varphi(2x-n)$.
+
+\subsection{Falka i filtr lustrzany $g$}
+Falkę budujemy z tych samych klocków:
+\[
+  \psi(x) = \sqrt2\sum_n g[n]\,\varphi(2x-n),\qquad g[n] = (-1)^n\,h[L-1-n],
+\]
+gdzie $L$ to (parzysta) długość filtra $h$. Filtr $g$ to $h$ odwrócony, ze zmienionymi znakami co drugiego wyrazu: \textbf{filtr lustrzany} (\emph{quadrature mirror filter}, QMF). Dla Haara $g = [1,-1]/\sqrt2$ i rzeczywiście $\psi(x) = \varphi(2x) - \varphi(2x-1)$. Przy tym wyborze $g$ jest ortogonalny do wszystkich parzystych przesunięć $h$, a przesunięcia $\psi$ są ortonormalne i ortogonalne do przesunięć $\varphi$. Suma $\sum_n g[n] = 0$, więc $\int\psi = 0$.
+
+\subsection{Odpowiedź częstotliwościowa $m_0$}
+Filtrowi przypisujemy wielomian trygonometryczny
+\[
+  m_0(\omega) = \frac{1}{\sqrt2}\sum_n h[n]\,e^{-in\omega},\qquad \omega\in\mathbb R \ \ (\text{okres } 2\pi).
+\]
+Zmienna $\omega$ to częstotliwość w radianach na próbkę: $\omega = 0$ to sygnał stały, $\omega=\pi$ to najszybsze możliwe drganie $+1,-1,+1,\dots$ Po transformacji Fouriera równanie skalujące przyjmuje postać $\hat\varphi(\omega) = m_0(\omega/2)\,\hat\varphi(\omega/2)$. Warunki na filtr w języku $m_0$:
+\begin{itemize}
+  \item $\sum_n h[n] = \sqrt2 \iff m_0(0) = 1$ (filtr przepuszcza stałe bez zmiany);
+  \item $\sum_n h[n]h[n+2k] = \delta_k \iff |m_0(\omega)|^2 + |m_0(\omega+\pi)|^2 = 1$ dla każdego $\omega$.
+\end{itemize}
+Z obu warunków $m_0(\pi) = 0$: filtr całkowicie wycina najwyższą częstotliwość. Dla Haara $m_0(\omega) = \tfrac12(1+e^{-i\omega}) = e^{-i\omega/2}\cos(\omega/2)$, więc
+\[
+  |m_0(\omega)|^2 = \cos^2(\omega/2),\qquad |m_0(\omega)|^2+|m_0(\omega+\pi)|^2 = \cos^2(\omega/2)+\sin^2(\omega/2) = 1 .
+\]
+Ponieważ $h$ jest rzeczywisty, $|m_0|$ jest funkcją parzystą, a warunek w punkcie $\omega = \pi/2$ daje $2|m_0(\pi/2)|^2 = 1$: \textbf{każda} krzywa $|m_0|^2$ filtra ortonormalnego przechodzi przez $(\pi/2,\ 1/2)$.
+
+\textbf{Filtr $g$.} Analogicznie $m_1(\omega) = \frac{1}{\sqrt2}\sum_n g[n]e^{-in\omega}$. Podstawiając $m = L-1-n$ w definicji $g$ dostajemy $|m_1(\omega)| = |m_0(\omega+\pi)| = |m_0(\pi-\omega)|$. Zatem
+\[
+  |m_0(\omega)|^2 + |m_1(\omega)|^2 = 1 ,
+\]
+a krzywa $|m_1|^2$ to lustrzane odbicie $|m_0|^2$ względem $\omega = \pi/2$. Filtr $h$ zostawia dolną połowę pasma $[0,\pi/2]$, filtr $g$ górną $[\pi/2,\pi]$; razem nie gubią energii. Ten podział na dwa pasma powtarza się na każdym poziomie transformaty falkowej.
+
+\subsection{Filtry Daubechies}
+Filtr Haara ma tylko dwa wyrazy, a jego $|m_0|^2 = \cos^2(\omega/2)$ opada łagodnie. Ingrid Daubechies skonstruowała dla każdego $N$ filtr ortonormalny \kod{dbN} długości $2N$, którego falka ma $N$ \textbf{momentów zanikających}:
+\[
+  \int x^k\,\psi(x)\,dx = 0,\qquad k = 0, 1,\dots, N-1 ,
+\]
+co odpowiada zeru rzędu $N$ funkcji $m_0$ w $\omega = \pi$: $|m_0(\omega)|^2 = \cos^{2N}(\omega/2)\,P_N(\sin^2(\omega/2))$ z pewnym wielomianem $P_N$. Takie $|m_0|^2$ jest bardzo płaskie przy $0$ i przy $\pi$, a im większe $N$, tym bardziej przypomina idealny skok w $\pi/2$. Haar to \kod{db1}. Samą konstrukcję (faktoryzację spektralną) robimy w tygodniu 11; dziś bierzemy gotowe filtry z PyWavelets.
+
+\subsection{Konwencje PyWavelets}
+W PyWavelets filtr $h$ z naszego równania skalującego to \kod{rec\_lo} (filtr \emph{rekonstrukcji}, dolnoprzepustowy), a $g$ to \kod{rec\_hi}. Filtry \emph{dekompozycji} \kod{dec\_lo}, \kod{dec\_hi} to te same ciągi w odwrotnej kolejności (w analizie liczy się korelację, czyli splot z filtrem odwróconym). Dla filtrów ortonormalnych wszystkie cztery mają normę $1$, a \kod{rec\_lo} sumuje się do $\sqrt2$.
+
+\begin{zycie}[: średnie temperatury]
+Rzut $P_j f$ Haara robi to samo co meteorolog, który zamiast wykresu temperatury co minutę podaje średnie dzienne, tygodniowe lub miesięczne. Każdy poziom to schodkowa funkcja ze średnimi na przedziałach, jak w sekcji ,,Haar approximations of a signal''. To, co ,,ginie'' przy przejściu z dni na tygodnie (różnice między dniami w tygodniu), to dokładnie detal $P_{j+1}f - P_j f$.
+\end{zycie}
+
+\begin{zycie}[: zwrotnica w kolumnie głośnikowej]
+Dwudrożna kolumna głośnikowa dzieli sygnał na dwa tory: niskie tony idą do głośnika basowego, wysokie do wysokotonowego, z przejściem w okolicy jednej częstotliwości. W notebooku para $h$, $g$ dla \kod{db4} robi to samo z pasmem $[0,\pi]$: krzywe przecinają się w $\pi/2$ na poziomie $1/2$, a suma $|m_0|^2 + |m_1|^2$ jest stała i równa $1$, więc żadna częstotliwość nie zostaje wzmocniona ani zgubiona.
+\end{zycie}
+
+\begin{zycie}[: średnia i różnica dwóch sąsiadów]
+Filtr Haara $h = [1,1]/\sqrt2$ to (z dokładnością do czynnika $\sqrt2$) średnia dwóch kolejnych pomiarów, a $g = [1,-1]/\sqrt2$ to ich różnica. Tak liczy się np. średnią z dwóch kolejnych odczytów wagi i zmianę między nimi: średnia gubi szybkie wahania (dolnoprzepustowa), różnica zeruje się dla stałego odczytu (górnoprzepustowa, $\sum g = 0$).
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 0: nagłówek modułu \kod{mra.py}}
+\begin{lstlisting}
+"""Multiresolution analysis: filters, Daubechies wavelets, cascade algorithm."""
+
+from __future__ import annotations
+
+from math import comb
+
+import numpy as np
+import pywt
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+
+SQRT2 = float(np.sqrt(2.0))
+\end{lstlisting}
+Do omówienia: w pliku docstring modułu ma jeszcze akapit przypominający konwencję filtra (równanie skalujące, normalizacja $\sum h = \sqrt2$, zgodność z \kod{rec\_lo}). Stała \kod{SQRT2} jest liczona raz i rzutowana na zwykły \kod{float} Pythona. Import \kod{math.comb} (symbol Newtona) jest potrzebny dopiero w tygodniu 11 (\kod{daubechies\_filter}); można go dopisać teraz albo wtedy.
+
+\subsection{Krok 1: filtry Haara i warunki ortonormalności}
+\begin{lstlisting}
+def haar_filter() -> FloatArray:
+    """Return the low-pass filter of the Haar MRA."""
+    return np.array([1.0, 1.0]) / SQRT2
+
+
+def quadrature_mirror(h: ArrayLike) -> FloatArray:
+    """Return the high-pass filter ``g[n] = (-1)**n h[L - 1 - n]``."""
+    low = np.asarray(h, dtype=np.float64)
+    signs = (-1.0) ** np.arange(low.size)
+    return np.asarray(signs * low[::-1], dtype=np.float64)
+
+
+def is_orthonormal_filter(h: ArrayLike, atol: float = 1e-10) -> bool:
+    """Check the conditions of an orthonormal MRA filter."""
+    low = np.asarray(h, dtype=np.float64)
+    autocorrelation = np.correlate(low, low, mode="full")[low.size - 1 :: 2]
+    expected = np.zeros_like(autocorrelation)
+    expected[0] = 1.0
+    return bool(
+        np.isclose(low.sum(), SQRT2, atol=atol)
+        and np.allclose(autocorrelation, expected, atol=atol)
+    )
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item \kod{low[::-1]} odwraca kolejność ($h[L-1-n]$), a \kod{(-1.0) ** np.arange(L)} daje znaki $1,-1,1,-1,\dots$ Liczba $-1.0$ musi być zmiennoprzecinkowa: potęgowanie całkowitego $-1$ do potęg z tablicy całkowitej też działa, ale wynik byłby całkowity. Przykład na tablicy: \py{mra.quadrature_mirror([1, 2, 3, 4])} daje \kod{[4., -3., 2., -1.]}.
+  \item \kod{np.correlate(low, low, mode="full")} to autokorelacja: tablica długości $2L-1$, w której pozycja $L-1+j$ zawiera $\sum_n h[n]h[n+j]$ dla $j = -(L-1),\dots,L-1$. Wycinek \kod{[L - 1 :: 2]} zostawia przesunięcia $j = 0, 2, 4,\dots$ Ujemnych nie trzeba sprawdzać, bo autokorelacja jest symetryczna.
+  \item Sprawdzenie z tolerancją \kod{atol}, bo filtry z PyWavelets są podane w arytmetyce zmiennoprzecinkowej. \kod{bool(...)} zamienia typ \kod{numpy.bool\_} na zwykły \kod{bool}.
+\end{itemize}
+
+Pierwsza komórka notebooka:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+import pywt
+
+from wavelets_lab import mra
+\end{lstlisting}
+Filtry Haara:
+\begin{lstlisting}
+h = mra.haar_filter()
+g = mra.quadrature_mirror(h)
+h, g, mra.is_orthonormal_filter(h)
+\end{lstlisting}
+\begin{oczekiwane}
+\kod{(array([0.70710678, 0.70710678]), array([ 0.70710678, -0.70710678]), True)}: $h = [1,1]/\sqrt2$ (uśrednianie), $g = [1,-1]/\sqrt2$ (różnicowanie), warunki ortonormalności spełnione. Autokorelacja $h$ to $[\tfrac12, 1, \tfrac12]$, a jej wyraz dla przesunięcia $0$ to $1$.
+\end{oczekiwane}
+\begin{pytanie}
+Czy filtr $[1, 1]$ albo $[\tfrac12,\tfrac12]$ przejdzie test \kod{is\_orthonormal\_filter}? (Odpowiedź: nie, oba dają \kod{False}. Pierwszy ma sumę $2$ i normę $\sqrt2$, drugi sumę $1$ i normę $1/\sqrt2$. Jedyna normalizacja zgodna z oboma warunkami to $[1,1]/\sqrt2$.)
+\end{pytanie}
+
+\subsection{Krok 2: przybliżenia Haara (czyste NumPy)}
+\begin{lstlisting}
+x = np.linspace(0.0, 1.0, 1024, endpoint=False)
+f = np.sin(2 * np.pi * x) + 0.5 * np.sin(6 * np.pi * x) * (x > 0.5)
+plt.figure(figsize=(10, 4))
+plt.plot(x, f, "k", label="f")
+for level in (2, 4, 6):
+    blocks = f.reshape(2**level, -1)
+    projection = np.repeat(blocks.mean(axis=1), blocks.shape[1])
+    plt.plot(x, projection, label=f"P_{level} f (intervals of length 2^-{level})")
+plt.xlabel("x")
+plt.ylabel("value")
+plt.legend()
+plt.show()
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item \kod{np.linspace(0, 1, 1024, endpoint=False)} daje $x_n = n/1024$, $n = 0,\dots,1023$ (ostatni punkt $0{,}99902$, nie $1$). Dzięki temu każdy przedział $[k2^{-j},(k+1)2^{-j})$ zawiera tyle samo próbek.
+  \item $f(x) = \sin 2\pi x + \tfrac12\sin(6\pi x)\cdot\mathbf 1_{x>0{,}5}$: \kod{(x > 0.5)} to tablica logiczna, która w mnożeniu zachowuje się jak $0$/$1$. W $x = 0{,}5$ dodatkowy składnik ma wartość $\sin 3\pi = 0$, więc $f$ jest ciągła, ale ma tam załamanie, a na prawej połowie szybciej oscyluje.
+  \item \kod{f.reshape(2**level, -1)}: wektor $1024$ liczb staje się macierzą $2^j$ wierszy; \kod{-1} oznacza ,,wylicz liczbę kolumn'' ($1024/2^j$). Każdy wiersz to jeden przedział.
+  \item \kod{blocks.mean(axis=1)}: średnia każdego wiersza (współczynnik $\langle f,\varphi_{j,k}\rangle$ z dokładnością do czynnika $2^{-j/2}$); \kod{np.repeat(..., blocks.shape[1])}: każdą średnią powtarzamy tyle razy, ile próbek ma przedział, i dostajemy schodkową funkcję o długości 1024.
+\end{itemize}
+\begin{oczekiwane}
+Czarna krzywa $f$ i trzy funkcje schodkowe: $P_2 f$ (4 schodki po 256 próbek), $P_4 f$ (16 schodków po 64), $P_6 f$ (64 schodki po 16), coraz bliższe krzywej. W legendzie napisy dosłownie ,,P\_2 f (intervals of length 2\^{}-2)'' itd. (Matplotlib nie zamienia ich na wzory, bo nie ma znaków \$). Policzone błędy (dla kontroli, nie ma ich w notebooku): maksimum $|P_jf - f|$ wynosi około $0{,}74$, $0{,}45$, $0{,}11$, a błąd średniokwadratowy około $0{,}29$, $0{,}12$, $0{,}03$ dla $j = 2, 4, 6$: przy każdym $j{+}2$ mniej więcej czterokrotnie mniejszy. $P_2 f$ jest bardzo zgrubne: na prawej połowie szybka oscylacja jest prawie całkowicie uśredniona.
+\end{oczekiwane}
+\begin{pytanie}
+Co się stanie dla \kod{level = 10}? A dla \kod{level = 11}? (Odpowiedź: przy $j=10$ jest 1024 bloki po jednej próbce, więc $P_{10}f$ to dokładnie spróbkowane $f$. Przy $j=11$ \kod{reshape(2048, -1)} zgłasza błąd, bo 1024 próbek nie da się podzielić na 2048 bloków.)
+\end{pytanie}
+\begin{pytanie}
+Jak z tego kodu otrzymać detal poziomu 4, czyli $P_5 f - P_4 f$? Jaki ma kształt na każdym przedziale długości $2^{-4}$? (Odpowiedź: policzyć oba rzuty tak samo i odjąć; na każdym przedziale poziomu 4 detal jest równy $+d$ na lewej i $-d$ na prawej połowie, czyli jest wielokrotnością przeskalowanej falki Haara.)
+\end{pytanie}
+
+\subsection{Krok 3: odpowiedź częstotliwościowa i filtry z PyWavelets}
+\begin{lstlisting}
+def frequency_response(h: ArrayLike, omega: ArrayLike) -> NDArray[np.complex128]:
+    """Evaluate ``m0(omega) = (1 / sqrt 2) sum_n h[n] exp(-i n omega)``."""
+    taps = np.asarray(h, dtype=np.float64)
+    points = np.asarray(omega, dtype=np.float64)
+    exponent = np.exp(-1j * np.multiply.outer(points, np.arange(taps.size)))
+    return np.asarray(exponent @ taps / SQRT2, dtype=np.complex128)
+
+
+def wavelet_filters(name: str) -> tuple[FloatArray, FloatArray]:
+    """Return the reconstruction filters of a PyWavelets wavelet."""
+    wavelet = pywt.Wavelet(name)
+    return (
+        np.asarray(wavelet.rec_lo, dtype=np.float64),
+        np.asarray(wavelet.rec_hi, dtype=np.float64),
+    )
+\end{lstlisting}
+Do omówienia: \kod{np.multiply.outer(points, np.arange(L))} to macierz $\omega_i\cdot n$ o kształcie $(\text{liczba }\omega, L)$; po \kod{np.exp(-1j * ...)} jej wiersz $i$ to $(e^{-in\omega_i})_n$, a mnożenie macierzowe \kod{@ taps} liczy wszystkie sumy $\sum_n h[n]e^{-in\omega_i}$ naraz, bez pętli. \kod{1j} to jednostka urojona w Pythonie. Funkcja dzieli przez $\sqrt2$ niezależnie od tego, czy dostaje $h$, czy $g$, więc dla $g$ liczy $m_1$. Funkcja \kod{wavelet\_filters} tylko wyjmuje z obiektu \kod{pywt.Wavelet} dwie listy i zamienia je na tablice.
+
+\begin{lstlisting}
+omega = np.linspace(0.0, np.pi, 400)
+fig, axes = plt.subplots(1, 2, figsize=(14, 4))
+for name in ("haar", "db2", "db4", "db8"):
+    low, _ = mra.wavelet_filters(name)
+    axes[0].plot(omega, np.abs(mra.frequency_response(low, omega)) ** 2, label=name)
+axes[0].set_xlabel("frequency ω [rad]")
+axes[0].set_ylabel("|m0(ω)|²")
+axes[0].legend()
+low, _ = mra.wavelet_filters("db4")
+total = (
+    np.abs(mra.frequency_response(low, omega)) ** 2
+    + np.abs(mra.frequency_response(low, omega + np.pi)) ** 2
+)
+axes[1].plot(omega, total)
+axes[1].set_ylim(0.9, 1.1)
+axes[1].set_xlabel("frequency ω [rad]")
+axes[1].set_ylabel("|m0(ω)|² + |m0(ω + π)|²")
+axes[1].set_title("db4: quadrature mirror condition")
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Lewy panel: cztery krzywe zaczynające się w $1$ przy $\omega = 0$ i kończące w $0$ przy $\omega=\pi$; wszystkie przecinają się w punkcie $(\pi/2,\ 1/2)$ (sprawdzone: wartość $0{,}5$ dla każdego z filtrów). Haar to $\cos^2(\omega/2)$, najbardziej łagodny; \kod{db2}, \kod{db4}, \kod{db8} są kolejno coraz bardziej płaskie przy końcach i coraz bardziej strome w środku, coraz bliżej idealnego skoku w $\pi/2$. Długości filtrów: 2, 4, 8 i 16. Prawy panel: pozioma linia na wysokości $1$ (odchylenie od $1$ rzędu $10^{-15}$, niewidoczne w zakresie $[0{,}9; 1{,}1]$ ustawionym przez \kod{set\_ylim}).
+\end{oczekiwane}
+Do omówienia: \kod{low, \_ = ...} rozpakowuje krotkę i ignoruje drugi element (podkreślenie to umowna nazwa ,,niepotrzebne''). Zakres $[0{,}9;\ 1{,}1]$ ustawiamy ręcznie, bo przy automatycznym doborze osi dla danych prawie stałych Matplotlib mógłby pokazać bardzo wąski przedział i uwypuklić szum zaokrągleń rzędu $10^{-15}$.
+\begin{pytanie}
+Dlaczego wszystkie krzywe z lewego panelu muszą przejść przez $(\pi/2, 1/2)$? (Odpowiedź: z warunku lustrzanego dla $\omega = \pi/2$: $|m_0(\pi/2)|^2 + |m_0(3\pi/2)|^2 = 1$, a $|m_0(3\pi/2)| = |m_0(-\pi/2)| = |m_0(\pi/2)|$, bo $h$ jest rzeczywisty i $m_0$ ma okres $2\pi$.)
+\end{pytanie}
+
+\subsection{Krok 4: filtr dolno- i górnoprzepustowy razem}
+\begin{lstlisting}
+low, high = mra.wavelet_filters("db4")
+plt.figure(figsize=(7, 4))
+plt.plot(omega, np.abs(mra.frequency_response(low, omega)) ** 2, label="low-pass h")
+plt.plot(omega, np.abs(mra.frequency_response(high, omega)) ** 2, label="high-pass g")
+plt.xlabel("frequency ω [rad]")
+plt.ylabel("squared response")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Dwie krzywe będące lustrzanymi odbiciami względem $\omega = \pi/2$: ,,low-pass h'' od $1$ do $0$, ,,high-pass g'' od $0$ do $1$, przecinające się na wysokości $1/2$. Suma obu w każdym punkcie wynosi $1$ (sprawdzone: odchylenie rzędu $10^{-15}$). Filtr $h$ zostawia dolną połowę pasma, $g$ górną.
+\end{oczekiwane}
+\begin{pytanie}
+Jaka jest wartość $m_1(0)$ i dlaczego jest to ważne dla falki? (Odpowiedź: $m_1(0) = \frac{1}{\sqrt2}\sum_n g[n] = 0$, czyli filtr $g$ nie przepuszcza sygnału stałego; odpowiada to warunkowi $\int\psi = 0$, który ma każda falka.)
+\end{pytanie}
+
+\subsection{Krok 5: obiekt \kod{pywt.Wavelet}}
+\begin{lstlisting}
+wavelet = pywt.Wavelet("db3")
+wavelet.rec_lo, wavelet.rec_hi, wavelet.vanishing_moments_psi
+\end{lstlisting}
+\begin{oczekiwane}
+Krotka trzech elementów. \kod{rec\_lo} to \emph{lista} (nie tablica NumPy) sześciu liczb
+$[0{,}33267,\ 0{,}80689,\ 0{,}45988,\ -0{,}13501,\ -0{,}08544,\ 0{,}03523]$ (w notebooku z pełną precyzją, np. \kod{0.33267055295008263}); \kod{rec\_hi} to lista
+$[0{,}03523,\ 0{,}08544,\ -0{,}13501,\ -0{,}45988,\ 0{,}80689,\ -0{,}33267]$; liczba momentów zanikających to \kod{3}. Suma \kod{rec\_lo} to $\sqrt2\approx 1{,}41421$, suma kwadratów $1$, suma \kod{rec\_hi} to $0$ (z dokładnością do $10^{-17}$).
+\end{oczekiwane}
+\begin{lstlisting}
+np.allclose(mra.quadrature_mirror(wavelet.rec_lo), wavelet.rec_hi)
+\end{lstlisting}
+\begin{oczekiwane}
+\kod{True}: \kod{rec\_hi} w PyWavelets jest dokładnie filtrem lustrzanym $g[n] = (-1)^n h[L-1-n]$ naszej funkcji. Widać to też ,,na oko'': \kod{rec\_hi} to \kod{rec\_lo} czytane od końca, ze zmienionym znakiem co drugiego wyrazu (od drugiego).
+\end{oczekiwane}
+Do omówienia przy konsoli (warto pokazać): \py{print(wavelet)} wypisuje opis (rodzina ,,Daubechies'', długość filtrów 6, ,,Orthogonal: True'', ,,Symmetry: asymmetric''); \py{wavelet.dec_lo} to \kod{rec\_lo} w odwrotnej kolejności (zaczyna się od $0{,}03523$); \py{wavelet.dec_hi} to odwrócone \kod{rec\_hi}. \py{pywt.Wavelet("morl")} kończy się błędem \kod{ValueError}, bo Morlet z tygodnia 8 jest falką ciągłą i nie ma filtrów.
+\begin{pytanie}
+Ile wyrazów ma filtr \kod{db8} i ile momentów zanikających ma jego falka? (Odpowiedź: 16 i 8; ogólnie \kod{dbN} ma filtr długości $2N$ i $N$ momentów zanikających. Haar, czyli \kod{db1}: 2 wyrazy, 1 moment.)
+\end{pytanie}
+
+\subsection{Krok 6: podsumowanie}
+Zestawienie na tablicy: MRA $\to$ funkcja skalująca $\varphi$ $\to$ filtr $h$ (\kod{rec\_lo}) $\to$ filtr lustrzany $g$ (\kod{rec\_hi}) $\to$ falka $\psi$. Warunki na $h$ w dwóch językach: współczynniki ($\sum h = \sqrt2$, $\sum h[n]h[n+2k]=\delta_k$) i częstotliwości ($m_0(0)=1$, $|m_0(\omega)|^2+|m_0(\omega+\pi)|^2=1$). Zapowiedź: w tygodniu 10 te same filtry $h$ i $g$ posłużą do szybkiego algorytmu Mallata, który zamiast całek liczy rzuty $P_jf$ i detale samymi splotami i decymacją.
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice i operacje wektorowe (opisane w tygodniu 1). Dziś: liczby zespolone, iloczyn zewnętrzny, korelacja, zmiana kształtu.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy (opisane w tygodniu 1).
+  \item[PyWavelets (\kod{import pywt})] Biblioteka falek (opisana w tygodniu 8). Dziś używamy części dyskretnej: klasy \kod{pywt.Wavelet}. Rodziny falek dyskretnych: \kod{haar}, \kod{db} (Daubechies, \kod{db1}--\kod{db38}), \kod{sym} (symlety), \kod{coif} (coiflety), \kod{bior}, \kod{rbio} (biortogonalne), \kod{dmey}; lista: \kod{pywt.families()}, nazwy w rodzinie: \kod{pywt.wavelist("db")}.
+  \item[\kod{math.comb}] Symbol Newtona z biblioteki standardowej; importowany w module, używany dopiero w tygodniu 11.
+  \item[\kod{wavelets\_lab.mra}] Moduł kursu (\kod{src/wavelets\_lab/mra.py}). Dziś piszemy jego część filtrową.
+\end{description}
+
+\subsection{Klasa \kod{pywt.Wavelet}}
+\funkcja{pywt.Wavelet(name)}{PyWavelets, klasa}
+Opis falki \emph{dyskretnej} (ortogonalnej lub biortogonalnej) wraz z jej filtrami. Argument \kod{name} to nazwa z \kod{pywt.wavelist(kind="discrete")}, np. \kod{"haar"}, \kod{"db3"}, \kod{"sym4"}, \kod{"bior2.2"}. Dla nazwy falki ciągłej (\kod{"morl"}) zgłasza \kod{ValueError} z sugestią użycia \kod{pywt.ContinuousWavelet}; dla nieznanej nazwy też \kod{ValueError}. Obiekt można też zbudować z własnych filtrów (argument \kod{filter\_bank}), czego dziś nie robimy. Tworzenie obiektu jest tanie, więc można go tworzyć przy każdym wywołaniu (jak w \kod{wavelet\_filters}).
+
+\funkcja{wavelet.rec\_lo, wavelet.rec\_hi}{atrybuty pywt.Wavelet}
+Filtry rekonstrukcji: \kod{rec\_lo} to dolnoprzepustowy filtr $h$ równania skalującego (suma $\sqrt2$, norma $1$), \kod{rec\_hi} to górnoprzepustowy $g[n] = (-1)^nh[L-1-n]$ (suma $0$). Typ: \textbf{lista} Pythona liczb \kod{float}, a nie tablica; do obliczeń zamieniamy przez \kod{np.asarray}. Dla \kod{"haar"}: $[0{,}7071, 0{,}7071]$ i $[0{,}7071, -0{,}7071]$.
+
+\funkcja{wavelet.dec\_lo, wavelet.dec\_hi}{atrybuty pywt.Wavelet}
+Filtry dekompozycji (analizy). Dla falek ortogonalnych to \kod{rec\_lo} i \kod{rec\_hi} w odwrotnej kolejności (dla \kod{db3} sprawdzone: \kod{dec\_lo == rec\_lo[::-1]}, \kod{dec\_hi == rec\_hi[::-1]}); dla Haara \kod{dec\_hi} $= [-0{,}7071, 0{,}7071]$. Używa się ich w splocie przy analizie sygnału (tydzień 10). Pułapka: kto pomyli \kod{dec\_lo} z \kod{rec\_lo} przy sprawdzaniu równania skalującego, dostanie filtr odwrócony; jego $|m_0|^2$ jest taki sam, ale \kod{quadrature\_mirror(dec\_lo)} nie równa się \kod{rec\_hi}.
+
+\funkcja{wavelet.filter\_bank}{atrybut pywt.Wavelet}
+Krotka czterech list \kod{(dec\_lo, dec\_hi, rec\_lo, rec\_hi)}, w tej kolejności.
+
+\funkcja{wavelet.dec\_len, wavelet.rec\_len, len(wavelet)}{atrybuty pywt.Wavelet}
+Długość filtrów (dla \kod{dbN} równa $2N$; dla \kod{db3} 6).
+
+\funkcja{wavelet.vanishing\_moments\_psi, wavelet.vanishing\_moments\_phi}{atrybuty pywt.Wavelet}
+Liczba momentów zanikających falki $\psi$ (dla \kod{dbN} równa $N$: haar 1, db2 2, db3 3, db4 4, db8 8) oraz funkcji skalującej $\varphi$ (dla Daubechies $0$; niezerowa np. dla coifletów).
+
+\funkcja{wavelet.name, wavelet.family\_name, wavelet.short\_family\_name, wavelet.number}{atrybuty pywt.Wavelet}
+Nazwa (\kod{"db3"}), pełna nazwa rodziny (\kod{"Daubechies"}), skrót rodziny (\kod{"db"}), numer w rodzinie (\kod{3}).
+
+\funkcja{wavelet.orthogonal, wavelet.biorthogonal, wavelet.symmetry}{atrybuty pywt.Wavelet}
+Czy falka jest ortogonalna (\kod{True} dla haar, db, sym, coif), biortogonalna (każda ortogonalna jest też biortogonalna, więc \kod{True}), oraz rodzaj symetrii: \kod{"asymmetric"} dla Daubechies (i, w PyWavelets, dla Haara), \kod{"near symmetric"} dla symletów, \kod{"symmetric"} dla biortogonalnych.
+
+\funkcja{wavelet.wavefun(level=8)}{metoda pywt.Wavelet}
+Przybliżenia wykresów $\varphi$ i $\psi$ algorytmem kaskadowym; opisana w tygodniu 11, gdzie porównamy ją z własną funkcją \kod{cascade}.
+
+\funkcja{print(wavelet)}{reprezentacja tekstowa}
+Wypisuje: nazwę, rodzinę, długość filtrów, ortogonalność, biortogonalność, symetrię oraz to, czy falka nadaje się do DWT (\kod{True}) i CWT (\kod{False}).
+
+\funkcja{pywt.families(short=True), pywt.wavelist(family=None, kind="all")}{PyWavelets}
+Lista rodzin (krótkie nazwy lub pełne przy \kod{short=False}) i lista nazw falek. Przykład: wywołanie \kod{pywt.wavelist("db")} daje listę od \kod{"db1"} do \kod{"db38"}. Argument \kod{kind} to \kod{"all"}, \kod{"continuous"} albo \kod{"discrete"}.
+
+\subsection{NumPy}
+\funkcja{np.array(lista), np.sqrt(x)}{NumPy}
+Tworzy tablicę z listy (kopiując dane); pierwiastek element po elemencie. \kod{float(np.sqrt(2.0))} zamienia skalar NumPy na \kod{float} Pythona.
+
+\funkcja{a[::-1]}{indeksowanie ndarray}
+Wycinek z krokiem $-1$: elementy w odwrotnej kolejności (widok, bez kopiowania).
+
+\funkcja{(-1.0) ** np.arange(L)}{potęgowanie z rozgłaszaniem}
+Liczba podniesiona do każdej potęgi z tablicy: $[1, -1, 1, -1,\dots]$. Typ wyniku \kod{float64}.
+
+\funkcja{np.correlate(a, v, mode="full")}{NumPy}
+Korelacja wzajemna ciągów: $c[k] = \sum_n a[n+k]\,\overline{v[n]}$ dla wszystkich przesunięć, przy których ciągi na siebie zachodzą. Przy \kod{mode="full"} wynik ma długość $\text{len}(a)+\text{len}(v)-1$, a przesunięcie $0$ jest w środku (indeks $L-1$, gdy oba mają długość $L$). Inne tryby: \kod{"valid"} (domyślny; tylko pełne nałożenie, przy równych długościach jedna liczba) i \kod{"same"}. Nie mylić z \kod{np.convolve}, które odwraca drugi ciąg. Przykład: \kod{np.correlate([1, 2, 3], [1, 2, 3], mode="full")} daje \kod{[3, 8, 14, 8, 3]}.
+
+\funkcja{np.zeros\_like(a)}{NumPy}
+Tablica zer o tym samym kształcie i typie co \kod{a}.
+
+\funkcja{np.isclose(a, b, rtol=1e-05, atol=1e-08), np.allclose(a, b, rtol=1e-05, atol=1e-08)}{NumPy}
+Porównanie z tolerancją: $|a-b|\le \text{atol} + \text{rtol}\cdot|b|$. \kod{isclose} zwraca wynik dla każdego elementu, \kod{allclose} jedną wartość \kod{True}/\kod{False} (,,wszystkie bliskie''). Kształty muszą być zgodne (z rozgłaszaniem); listy są akceptowane. W \kod{is\_orthonormal\_filter} podajemy \kod{atol} jawnie, a domyślne \kod{rtol} zostaje. Liczb zmiennoprzecinkowych nie porównujemy przez \kod{==}.
+
+\funkcja{a.sum(), a.mean(axis=None)}{metody ndarray}
+Suma wszystkich elementów; średnia wszystkich elementów lub wzdłuż osi: \kod{axis=1} to średnia każdego wiersza (wynik ma tyle elementów, ile wierszy).
+
+\funkcja{a.reshape(m, -1)}{metoda ndarray}
+Zmienia kształt bez zmiany danych (zwykle widok). Elementy są brane wierszami (kolejność C), więc kolejne bloki wektora stają się kolejnymi wierszami. Jeden z wymiarów może być \kod{-1}: wylicza się go z liczby elementów. Iloczyn wymiarów musi być równy liczbie elementów, inaczej \kod{ValueError}.
+
+\funkcja{np.repeat(a, k)}{NumPy}
+Powtarza każdy element \kod{k} razy: \kod{np.repeat([1, 2], 3)} daje \kod{[1, 1, 1, 2, 2, 2]}. Nie mylić z \kod{np.tile}, które powtarza całą tablicę (\kod{[1, 2, 1, 2, 1, 2]}).
+
+\funkcja{np.linspace(start, stop, num=50, endpoint=True)}{NumPy}
+\kod{num} równoodległych punktów od \kod{start} do \kod{stop}. Przy \kod{endpoint=False} \kod{stop} jest pominięty, a krok wynosi $(\text{stop}-\text{start})/\text{num}$ (w notebooku $1/1024$); przy \kod{endpoint=True} krok to $(\text{stop}-\text{start})/(\text{num}-1)$.
+
+\funkcja{(x > 0.5)}{porównanie tablicy}
+Tablica logiczna; w działaniach arytmetycznych \kod{True} liczy się jako $1$, \kod{False} jako $0$, więc mnożenie przez nią ,,włącza'' składnik tylko dla $x>0{,}5$.
+
+\funkcja{1j, np.exp(z)}{liczby zespolone}
+\kod{1j} to jednostka urojona $i$; \kod{np.exp} dla argumentu zespolonego liczy $e^{z}$, w szczególności $e^{-i\theta} = \cos\theta - i\sin\theta$.
+
+\funkcja{np.multiply.outer(a, b)}{NumPy, metoda ufunc}
+Iloczyn zewnętrzny: tablica \kod{c[i, j] = a[i] * b[j]} o kształcie \kod{a.shape + b.shape}. Każda dwuargumentowa funkcja uniwersalna NumPy (\kod{np.add}, \kod{np.multiply} itd.) ma metodę \kod{outer}. Równoważnie \kod{a[:, None] * b[None, :]}.
+
+\funkcja{E @ v}{mnożenie macierzy przez wektor}
+Dla macierzy $(M, L)$ i wektora długości $L$ daje wektor długości $M$: $\sum_n E[i,n]\,v[n]$. Macierz zespolona razy wektor rzeczywisty daje wektor zespolony.
+
+\funkcja{np.abs(z) ** 2, np.pi}{NumPy}
+Kwadrat modułu liczby zespolonej (rzeczywisty); stała $\pi$.
+
+\subsection{Matplotlib}
+\funkcja{plt.plot(x, y, "k", label=...)}{matplotlib.pyplot}
+Trzeci argument pozycyjny to skrócony format linii: \kod{"k"} oznacza czarną linię ciągłą (\kod{k} = black). \kod{label} to nazwa w legendzie.
+
+\funkcja{ax.plot, ax.legend, ax.set\_ylim, ax.set\_title, ax.set\_xlabel, ax.set\_ylabel, plt.subplots, plt.figure, plt.legend, plt.tight\_layout, plt.show}{matplotlib (opisane w tygodniach 1 i 8)}
+Rysowanie na panelu, legenda, zakres osi, opisy, układ figury.
+
+\subsection{Elementy języka Python}
+\funkcja{low, \_ = funkcja()}{rozpakowanie krotki}
+Podkreślenie to zwyczajowa nazwa zmiennej, której nie zamierzamy używać.
+
+\funkcja{bool(x)}{wbudowana}
+Zamienia wartość logiczną NumPy (\kod{numpy.bool\_}) na \kod{bool} Pythona; adnotacja \kod{-> bool} obiecuje właśnie ten typ.
+
+\funkcja{warunek1 and warunek2}{operator logiczny}
+Krótkie wartościowanie: drugi warunek jest liczony tylko, gdy pierwszy jest prawdziwy.
+
+\funkcja{for name in ("haar", "db2", "db4", "db8")}{pętla po krotce}
+Pętla po nazwach falek; nazwa trafia jako argument do \kod{wavelet\_filters} i do \kod{label}.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.mra} z tych zajęć}
+\funkcja{haar\_filter() -> FloatArray}{wavelets\_lab.mra}
+Filtr dolnoprzepustowy Haara $[1,1]/\sqrt2\approx[0{,}7071, 0{,}7071]$, \kod{float64}. Bez argumentów.
+
+\funkcja{quadrature\_mirror(h) -> FloatArray}{wavelets\_lab.mra}
+Filtr lustrzany $g[n] = (-1)^nh[L-1-n]$: odwrócenie i zmiana znaku co drugiego wyrazu (pierwszy wyraz wyniku ma znak $+$). Przyjmuje dowolną tablicopodobną $h$; teoria wymaga parzystej długości $L$ (dla nieparzystej funkcja coś zwróci, ale nie będzie to filtr falkowy MRA). Dla filtrów PyWavelets wynik równa się \kod{rec\_hi}.
+
+\funkcja{is\_orthonormal\_filter(h, atol=1e-10) -> bool}{wavelets\_lab.mra}
+Sprawdza $\sum h = \sqrt2$ i $\sum_n h[n]h[n+2k] = \delta_k$ dla $k\ge 0$ z tolerancją bezwzględną \kod{atol}. \kod{True} dla \kod{haar\_filter()} i filtrów \kod{rec\_lo} z PyWavelets (sprawdzone dla haar, db2, db4, db8), \kod{False} np. dla $[1,1]$ i $[\tfrac12,\tfrac12]$.
+
+\funkcja{frequency\_response(h, omega) -> NDArray[np.complex128]}{wavelets\_lab.mra}
+Wartości $m(\omega) = \frac{1}{\sqrt2}\sum_n h[n]e^{-in\omega}$ dla tablicy częstotliwości \kod{omega} (w radianach na próbkę). Wynik zespolony tej samej długości co \kod{omega}; zwykle rysujemy \kod{np.abs(...) ** 2}. Dla filtra MRA $m_0(0)=1$, $m_0(\pi)=0$; dla filtra lustrzanego odwrotnie. Pułapka: filtr bez normalizacji, np. $[1,1]$, daje $m(0) = \sqrt2$.
+
+\funkcja{wavelet\_filters(name) -> (h, g)}{wavelets\_lab.mra}
+Para tablic \kod{float64}: \kod{rec\_lo} i \kod{rec\_hi} falki PyWavelets o podanej nazwie. Dla nazwy falki ciągłej lub nieznanej przekazuje dalej \kod{ValueError} z \kod{pywt.Wavelet}.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Normalizacja filtra na sumę $1$ (średnia) zamiast $\sqrt2$: test ortonormalności zwraca \kod{False}, a $m_0(0) \ne 1$.
+  \item Sprawdzanie wszystkich przesunięć zamiast tylko parzystych w \kod{is\_orthonormal\_filter}: dla Haara wyraz przy przesunięciu $1$ wynosi $\tfrac12$, więc test ,,nie przechodzi'' bez powodu.
+  \item Odwrócenie filtra bez zmiany znaków albo zmiana znaków bez odwrócenia przy budowie $g$.
+  \item Mylenie \kod{rec\_lo} z \kod{dec\_lo} (filtry odwrócone względem siebie).
+  \item Traktowanie \kod{wavelet.rec\_lo} jak tablicy NumPy: \kod{wavelet.rec\_lo * 2} to lista powtórzona dwa razy, a nie pomnożona przez 2. Najpierw \kod{np.asarray}.
+  \item \kod{np.linspace(0, 1, 1024)} bez \kod{endpoint=False}: punkty nie leżą na siatce $n/1024$, a ostatni blok zawiera punkt $x = 1$, który do $[0,1)$ nie należy.
+  \item \kod{np.tile} zamiast \kod{np.repeat} przy budowie funkcji schodkowej: zamiast schodków wychodzi powtórzony ciąg średnich.
+  \item \kod{mean(axis=0)} zamiast \kod{mean(axis=1)}: średnia po blokach zamiast w obrębie bloku.
+  \item Porównywanie filtrów przez \kod{==} zamiast \kod{np.allclose}.
+  \item Rysowanie $m_0$ zamiast $|m_0|^2$: wykres liczby zespolonej (Matplotlib odrzuca część urojoną z ostrzeżeniem).
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Wyznacz $P_1 f$ dla $f(x) = x$ na $[0,1)$. (Odp.: $1/4$ na $[0,\tfrac12)$, $3/4$ na $[\tfrac12, 1)$.)
+  \item Dlaczego przy przejściu z $V_j$ do $V_{j+2}$ błąd przybliżenia gładkiej funkcji maleje około czterokrotnie? (Odp.: błąd rzutu Haara jest rzędu $|f'|\cdot 2^{-j}$; dwa poziomy to przedziały cztery razy krótsze.)
+  \item Pokaż rachunkiem, że dla Haara $|m_0(\omega)|^2 = \cos^2(\omega/2)$. Ile wynosi $|m_0(\pi/2)|^2$? (Odp.: $\tfrac12$.)
+  \item Dla filtra $h$ długości $4$ wypisz układ równań, które musi spełniać, żeby był ortonormalny. (Odp.: $h_0+h_1+h_2+h_3 = \sqrt2$, $h_0^2+h_1^2+h_2^2+h_3^2 = 1$, $h_0h_2 + h_1h_3 = 0$.)
+  \item Sprawdź w konsoli, czy \kod{mra.is\_orthonormal\_filter(pywt.Wavelet("sym4").rec\_lo)} zwraca \kod{True} i czy \kod{rec\_hi} symletu \kod{sym4} jest filtrem lustrzanym jego \kod{rec\_lo}. (Odp.: tak i tak.)
+  \item Zadanie: dorysuj w kroku 4 krzywą $|m_0|^2 + |m_1|^2$ i sprawdź, że jest stała. Powtórz dla \kod{"haar"} i \kod{"db8"}.
+  \item Zadanie: narysuj detal $P_5f - P_4f$ dla funkcji z notebooka i porównaj jego wielkość na lewej i prawej połowie przedziału $[0,1)$. Gdzie detal jest większy i dlaczego? (Odp.: na prawej połowie, około dwa razy większy, bo tam $f$ zawiera szybszą oscylację $\tfrac12\sin 6\pi x$ i zmienia się szybciej na każdym przedziale.)
+\end{enumerate}
+
+\end{document}

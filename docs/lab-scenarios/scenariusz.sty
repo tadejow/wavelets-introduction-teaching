@@ -1,0 +1,102 @@
+% Common style for the lab scenarios of the course
+% "Wstęp do zastosowań analizy falkowej".
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{scenariusz}[2026/10/06 Lab scenario style]
+
+\RequirePackage[T1]{fontenc}
+\RequirePackage[utf8]{inputenc}
+\RequirePackage[polish]{babel}
+\RequirePackage{lmodern}
+\RequirePackage[a4paper,margin=2.3cm]{geometry}
+\RequirePackage{amsmath,amssymb,amsthm}
+\RequirePackage{booktabs,tabularx,longtable,array}
+\RequirePackage[dvipsnames]{xcolor}
+\RequirePackage{enumitem}
+\RequirePackage{listings}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage{fancyhdr}
+\RequirePackage{titlesec}
+\RequirePackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\setlist{itemsep=0.15em,topsep=0.3em}
+\setlength{\emergencystretch}{3em}
+
+% ---------- Code listings ----------
+\definecolor{codebg}{RGB}{246,247,249}
+\definecolor{codeframe}{RGB}{200,205,215}
+\definecolor{codecomment}{RGB}{90,120,90}
+\definecolor{codekw}{RGB}{20,60,150}
+\definecolor{codestr}{RGB}{160,60,30}
+\lstdefinestyle{py}{
+  language=Python,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecomment}\itshape,
+  stringstyle=\color{codestr},
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{codeframe},
+  framesep=4pt, xleftmargin=6pt, xrightmargin=6pt,
+  breaklines=true, breakatwhitespace=false, columns=fullflexible,
+  keepspaces=true, showstringspaces=false, tabsize=4,
+  upquote=true,
+  morekeywords={as,with,None,True,False,self},
+  literate={ą}{{\k{a}}}1 {ć}{{\'c}}1 {ę}{{\k{e}}}1 {ł}{{\l{}}}1
+           {ń}{{\'n}}1 {ó}{{\'o}}1 {ś}{{\'s}}1 {ź}{{\'z}}1 {ż}{{\.z}}1
+           {Ą}{{\k{A}}}1 {Ć}{{\'C}}1 {Ę}{{\k{E}}}1 {Ł}{{\L{}}}1
+           {Ń}{{\'N}}1 {Ó}{{\'O}}1 {Ś}{{\'S}}1 {Ź}{{\'Z}}1 {Ż}{{\.Z}}1
+           {×}{{$\times$}}1 {→}{{$\to$}}1 {–}{{--}}1 {≈}{{$\approx$}}1
+}
+\lstset{style=py}
+% Short inline code: \kod{...} (no special characters inside except _ via \_)
+\newcommand{\kod}[1]{\texttt{#1}}
+\newcommand{\py}{\lstinline[style=py,basicstyle=\ttfamily\small,backgroundcolor={},frame=none]}
+
+% ---------- Boxes ----------
+\newtcolorbox{zycie}[1][]{enhanced,breakable,colback=Green!5,colframe=Green!50!black,
+  fonttitle=\bfseries,title={Przykład z życia#1}}
+\newtcolorbox{uwaga}[1][]{enhanced,breakable,colback=Orange!6,colframe=Orange!70!black,
+  fonttitle=\bfseries,title={Uwaga#1}}
+\newtcolorbox{pytanie}[1][]{enhanced,breakable,colback=Blue!4,colframe=Blue!50!black,
+  fonttitle=\bfseries,title={Pytanie do grupy#1}}
+\newtcolorbox{oczekiwane}[1][]{enhanced,breakable,colback=gray!6,colframe=gray!60!black,
+  fonttitle=\bfseries,title={Co powinno wyjść#1}}
+
+% ---------- Function reference entries ----------
+% \funkcja{signature}{source (package / module)} followed by a description list
+\newcommand{\funkcja}[2]{\par\medskip\noindent
+  \colorbox{codebg}{\parbox{\dimexpr\linewidth-2\fboxsep}{\ttfamily\small #1}}\par
+  \noindent{\footnotesize\textit{Źródło: #2}}\par\nopagebreak}
+
+% ---------- Header ----------
+\newcommand{\tydzien}{}
+\newcommand{\temat}{}
+\newcommand{\modul}{}
+\newcommand{\notebook}{}
+\newcommand{\ustawzajecia}[4]{%
+  \renewcommand{\tydzien}{#1}\renewcommand{\temat}{#2}%
+  \renewcommand{\modul}{#3}\renewcommand{\notebook}{#4}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Wstęp do zastosowań analizy falkowej -- laboratorium}
+\fancyhead[R]{\small Tydzień \tydzien}
+\fancyfoot[C]{\small\thepage}
+\setlength{\headheight}{14pt}
+
+\newcommand{\naglowek}{%
+  \thispagestyle{plain}
+  \begin{center}
+    {\small Wstęp do zastosowań analizy falkowej -- scenariusz laboratorium}\\[0.6em]
+    {\LARGE\bfseries Tydzień \tydzien: \temat}\\[0.8em]
+    \begin{tabular}{rl}
+      Moduł: & \texttt{\modul}\\
+      Notebook: & \texttt{\notebook}\\
+      Czas: & 2 × 45 min (live coding)
+    \end{tabular}
+  \end{center}
+  \medskip}
+
+\titleformat{\section}{\Large\bfseries\color{Blue!60!black}}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection.}{0.5em}{}

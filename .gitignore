@@ -24,3 +24,11 @@ env/
 
 # Lecture notes (redistribution rights not yet confirmed)
 docs/falki.pdf
+
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+*.toc

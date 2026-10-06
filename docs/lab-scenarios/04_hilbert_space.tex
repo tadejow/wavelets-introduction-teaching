@@ -1,0 +1,576 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{4}{Przestrzeń Hilberta numerycznie}{wavelets\_lab.hilbert}{notebooks/04\_hilbert\_space.ipynb}
+
+\begin{document}
+\emergencystretch=2em
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item rozumie, że funkcję na odcinku $[0,1]$ można zastąpić wektorem jej próbek na gęstej siatce, a całkę iloczynu skalarnego w $L^2$ sumą Riemanna;
+  \item liczy numerycznie iloczyn skalarny i normę funkcji (także zespolonych) i sprawdza ortogonalność $\sin 2\pi x$ i $\cos 2\pi x$;
+  \item zna pojęcie macierzy Grama rodziny funkcji i wie, co mówi ona o ortogonalności i liniowej niezależności;
+  \item rozumie definicję bazy Riesza i umie policzyć optymalne stałe Riesza $A$, $B$ jako wartości własne macierzy Grama;
+  \item buduje funkcje ,,daszkowe'' (splajny pierwszego rzędu) i widzi, że są bazą Riesza, ale nie bazą ortogonalną;
+  \item implementuje zmodyfikowany proces Grama--Schmidta i sprawdza ortonormalność wyniku;
+  \item liczy rzut ortogonalny funkcji na podprzestrzeń przez układ równań normalnych i rozumie, czym różni się on od interpolacji;
+  \item obserwuje zbieżność błędu przybliżenia jak $h^2$ na wykresie w skali logarytmicznej;
+  \item samodzielnie pisze cały moduł \kod{wavelets\_lab.hilbert}.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--15 min & Teoria: iloczyn skalarny w $L^2$ i jego dyskretyzacja, norma, ortogonalność, macierz Grama, baza Riesza, rzut ortogonalny. \\
+15--25 min & Live coding: nagłówek modułu, \kod{inner\_product}, \kod{norm}; notebook: $\sin$ i $\cos$ są ortogonalne. \\
+25--40 min & Funkcje daszkowe: \kod{hat\_functions}, \kod{gram\_matrix}; notebook: wykres daszków i macierz Grama. \\
+40--50 min & Stałe Riesza: \kod{riesz\_bounds}; notebook: daszki a baza standardowa. \\
+50--62 min & Gram--Schmidt: \kod{gram\_schmidt}, \kod{is\_orthonormal}; notebook: ortonormalizacja daszków. \\
+62--77 min & Rzut ortogonalny: \kod{expansion\_coefficients}, \kod{synthesize}, \kod{project}; notebook: rzut $f(x)=\sin 2\pi x + x^2$. \\
+77--87 min & Ćwiczenie: więcej węzłów, błąd rzędu $h^2$, stosunek $B/A$. \\
+87--90 min & Podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Przestrzeń $L^2[0,1]$ i jej dyskretyzacja}
+W przestrzeni $L^2[0,1]$ funkcji całkowalnych z kwadratem iloczyn skalarny i norma to
+\[
+  \langle f, g\rangle = \int_0^1 f(x)\,\overline{g(x)}\,dx, \qquad \|f\| = \sqrt{\langle f, f\rangle}.
+\]
+Iloczyn jest liniowy względem pierwszego argumentu i sprzężenie liniowy względem drugiego: $\langle f, \alpha g\rangle = \bar\alpha\langle f,g\rangle$. Na komputerze funkcję zastępujemy próbkami na siatce równomiernej $x_n = nh$, $n=0,1,\dots,N-1$, a całkę sumą Riemanna
+\[
+  \langle f, g\rangle \approx \langle f, g\rangle_h = h\sum_{n=0}^{N-1} f(x_n)\,\overline{g(x_n)}.
+\]
+W notebooku siatka ma $N=501$ punktów od $0$ do $1$, więc $h = 1/500 = 0{,}002$. Dla $h=1$ otrzymujemy zwykły iloczyn skalarny w przestrzeni ciągów $\ell^2$ (w $\mathbb{C}^N$). Wektor próbek to po prostu element $\mathbb{C}^N$ z iloczynem skalarnym pomnożonym przez $h$: cała geometria przestrzeni Hilberta (rzuty, bazy, Gram--Schmidt) jest więc dokładnie geometrią $\mathbb{C}^N$, a dopiero przejście $h\to 0$ przybliża $L^2$.
+
+\begin{uwaga}[: suma z oboma końcami]
+Nasza siatka zawiera \emph{oba} końce $0$ i $1$, a suma liczy każdy punkt z wagą $h$. Jest to więc reguła prostokątów z jednym punktem ,,za dużo''. Błąd jest mały (rzędu $h$ razy wartość $|f|^2$ na brzegu) i widać go w macierzy Grama daszków: zamiast $h/3\approx 0{,}0667$ dostajemy w rogu $0{,}0677 = 0{,}0667 + h/2\cdot 1$, co po zaokrągleniu daje wypisane $0{,}068$.
+\end{uwaga}
+
+\subsection{Ortogonalność $\sin$ i $\cos$}
+Dla $s(x)=\sin 2\pi x$ i $c(x)=\cos 2\pi x$ mamy
+\[
+  \langle s, c\rangle = \int_0^1 \sin 2\pi x \cos 2\pi x\,dx = \tfrac12\int_0^1 \sin 4\pi x\,dx = 0,
+\]
+\[
+  \|s\|^2 = \int_0^1 \sin^2 2\pi x\,dx = \tfrac12\int_0^1 (1-\cos 4\pi x)\,dx = \tfrac12 .
+\]
+Dla funkcji okresowych suma po pełnym okresie jest wyjątkowo dokładna (wartości na obu końcach są tu równe $0$ dla $\sin$, więc dodatkowy punkt nic nie psuje), dlatego numerycznie dostajemy $-2\cdot10^{-18}$ i $0{,}5000000000000001$.
+
+\subsection{Macierz Grama}
+Dla rodziny $e_0,\dots,e_{n-1}$ macierz Grama to
+\[
+  G_{ij} = \langle e_j, e_i\rangle, \qquad i,j = 0,\dots,n-1 .
+\]
+Jest hermitowska ($G^* = G$) i dodatnio półokreślona, bo dla dowolnego wektora współczynników $c\in\mathbb{C}^n$
+\[
+  \Bigl\|\sum_k c_k e_k\Bigr\|^2 = \sum_{i,j} c_j\,\overline{c_i}\,\langle e_j, e_i\rangle = c^* G c \;\ge 0 .
+\]
+Stąd: $G = I$ dokładnie dla rodziny ortonormalnej, a $G$ jest odwracalna dokładnie wtedy, gdy rodzina jest liniowo niezależna (jeśli $\sum c_k e_k = 0$ dla $c\neq 0$, to $c^*Gc = 0$).
+
+Jeżeli funkcje są wierszami macierzy $E$ (kształt $(n, N)$), to w wersji dyskretnej $G = h\,\overline{E}\,E^T$: element $[i,j]$ to $h\sum_m \overline{e_i(x_m)}\,e_j(x_m) = \langle e_j, e_i\rangle_h$. Jedno mnożenie macierzy liczy wszystkie iloczyny skalarne naraz.
+
+\subsection{Funkcje daszkowe (splajny rzędu 1)}
+Weźmy węzły $t_k = kh$, $k=0,\dots,K$ (w notebooku $K=5$, $h=0{,}2$; uwaga: to inne $h$ niż krok siatki). Funkcja daszkowa $e_k$ jest ciągła, kawałkami liniowa, $e_k(t_k)=1$, $e_k(t_j)=0$ dla $j\ne k$:
+\[
+  e_k(x) = \max\Bigl(0,\; 1 - \frac{|x - t_k|}{h}\Bigr), \qquad x\in[0,1].
+\]
+Skrajne $e_0$ i $e_K$ to ,,połówki daszków''. Każda funkcja ciągła, liniowa na każdym odcinku $[t_k, t_{k+1}]$, to dokładnie $\sum_k g(t_k)\,e_k$, więc daszki są bazą przestrzeni splajnów liniowych. Elementarne całki dają
+\[
+  \|e_k\|^2 = \int_{-h}^{h} \Bigl(1-\frac{|u|}{h}\Bigr)^2\,du = \frac{2h}{3}\ \ \text{(daszek wewnętrzny)},
+\]
+\[
+  \|e_0\|^2 = \|e_K\|^2 = \frac{h}{3}\ \ \text{(połówki)},\qquad
+  \langle e_k, e_{k+1}\rangle = \frac{h}{6},
+\]
+a daszki niesąsiednie mają rozłączne nośniki. Dla $h=0{,}2$: $2h/3\approx 0{,}133$, $h/3\approx 0{,}067$, $h/6\approx 0{,}033$. Macierz Grama jest \textbf{trójdiagonalna}: daszki nie są ortogonalne, bo sąsiedzi się nakładają.
+
+\subsection{Baza Riesza i stałe Riesza}
+Rodzina $\{e_k\}$ jest \emph{bazą Riesza} swojej domkniętej powłoki liniowej, jeśli istnieją stałe $0 < A \le B$ takie, że dla wszystkich ciągów współczynników
+\[
+  A\,\|c\|^2 \;\le\; \Bigl\|\sum_k c_k e_k\Bigr\|^2 \;\le\; B\,\|c\|^2, \qquad \|c\|^2 = \sum_k |c_k|^2 .
+\]
+To uogólnienie bazy ortonormalnej (dla niej $A=B=1$: równość Parsevala). Dolna stała gwarantuje, że małe współczynniki nie mogą dać dużej funkcji ani odwrotnie, czyli że rozkład w bazie jest stabilny. W przestrzeni skończenie wymiarowej $\|\sum c_k e_k\|^2 = c^*Gc$, więc z twierdzenia o ilorazie Rayleigha
+\[
+  A = \lambda_{\min}(G), \qquad B = \lambda_{\max}(G)
+\]
+są stałymi optymalnymi. $A>0$ dokładnie dla rodziny liniowo niezależnej. Liczba $B/A$ to wskaźnik uwarunkowania macierzy Grama: im bliżej $1$, tym rodzina ,,bliższa ortonormalnej''.
+
+Dla daszków z $h = 0{,}2$ wychodzi $A\approx 0{,}0496$, $B\approx 0{,}190$, $B/A\approx 3{,}83$. Gdy zagęszczamy węzły, obie stałe maleją proporcjonalnie do $h$ (daszki stają się węższe, ich normy maleją), ale stosunek $B/A$ pozostaje ograniczony (w notebooku między około $3{,}3$ a $3{,}8$). Dla nieskończonej siatki daszków na prostej $A$ i $B$ wynoszą dokładnie $h/3$ i $h$: to klasyczny przykład bazy Riesza, która nie jest ortogonalna.
+
+\subsection{Proces Grama--Schmidta}
+Z rodziny liniowo niezależnej $v_0, v_1, \dots$ tworzymy ortonormalną $u_0,u_1,\dots$ o tej samej powłoce:
+\[
+  r_k = v_k - \sum_{j<k} \langle v_k, u_j\rangle\, u_j, \qquad u_k = \frac{r_k}{\|r_k\|}.
+\]
+Wariant \emph{zmodyfikowany} odejmuje rzuty po kolei od \emph{bieżącej} reszty: $r \leftarrow r - \langle r, u_j\rangle u_j$ dla $j=0,1,\dots$. W arytmetyce dokładnej daje to samo (bo $\langle u_i, u_j\rangle = 0$), ale numerycznie jest stabilniejszy: błędy zaokrągleń w kolejnych krokach są natychmiast ,,czyszczone''. Jeżeli $\|r_k\|$ jest prawie zerem, $v_k$ jest (numerycznie) kombinacją poprzednich i pomijamy go.
+
+Ortonormalizacja daszków daje funkcje nadal kawałkowo liniowe z tymi samymi węzłami (należą do tej samej przestrzeni), ale z ujemnymi fragmentami, które ,,kasują'' nakładanie się sąsiadów. Pierwsza to przeskalowana połówka daszka $e_0/\|e_0\|$; jej wartość w zerze to $1/\sqrt{0{,}0677}\approx 3{,}84$.
+
+\subsection{Rzut ortogonalny i równania normalne}
+Niech $V = \operatorname{span}\{e_0,\dots,e_{n-1}\}$. Rzut ortogonalny $Pf$ to jedyny element $V$ najbliższy $f$:
+\[
+  \|f - Pf\| = \min_{g\in V}\|f - g\|.
+\]
+Jest scharakteryzowany warunkiem: reszta $f - Pf$ jest ortogonalna do każdego $e_i$. Wstawiając $Pf = \sum_k c_k e_k$ dostajemy \emph{równania normalne}
+\[
+  \sum_k c_k \langle e_k, e_i\rangle = \langle f, e_i\rangle, \quad\text{czyli}\quad G c = b,\ \ b_i = \langle f, e_i\rangle .
+\]
+Dla rodziny ortonormalnej $G=I$ i po prostu $c_k = \langle f, e_k\rangle$. Dla bazy Riesza $c = G^{-1}b$, co można zapisać jako $c_k = \langle f, \tilde e_k\rangle$ z \emph{bazą dualną} $\tilde e_k = \sum_j (G^{-1})_{jk}\,e_j$ (dla rzeczywistej, symetrycznej $G$). Do bazy dualnej wrócimy przy falkach biortogonalnych.
+
+\textbf{Rzut to nie interpolacja.} Łamana przechodząca przez wartości $f(t_k)$ też należy do $V$, ale minimalizuje coś innego (zgodność w węzłach), a nie błąd średniokwadratowy na całym odcinku. Dla $f(x)=\sin 2\pi x + x^2$ i $h=0{,}2$ błąd rzutu wynosi $\|f-Pf\|\approx 0{,}0473$, a błąd interpolanta w węzłach około $0{,}099$, czyli dwa razy więcej.
+
+\subsection{Rząd zbieżności}
+Dla funkcji gładkiej błąd przybliżenia łamaną o węzłach co $h$ jest rzędu $h^2$ (tak jak błąd interpolacji liniowej: $|f - Lf| \le \tfrac{h^2}{8}\max|f''|$), a rzut jest jeszcze lepszy od interpolanta. Na wykresie w skali log--log zależność $C h^p$ to prosta o nachyleniu $p$, bo $\log(Ch^p) = \log C + p\log h$. W notebooku podwojenie liczby odcinków zmniejsza błąd kolejno $4{,}35$, $4{,}09$, $4{,}03$ i $4{,}01$ raza, czyli prawie dokładnie $2^2 = 4$.
+
+\begin{zycie}[: napięcie w gniazdku]
+Sekcja ,,Inner products of sampled functions'' liczy $\|\sin 2\pi x\|^2 = \tfrac12$. To dokładnie powód, dla którego napięcie skuteczne w gniazdku to $230$\,V, choć napięcie szczytowe wynosi około $230\sqrt2\approx 325$\,V: wartość skuteczna to pierwiastek ze średniej kwadratu, a średnia $\sin^2$ po okresie jest równa $\tfrac12$. Ortogonalność $\sin$ i $\cos$ też jest ,,prądowa'': jeśli prąd jest przesunięty o ćwierć okresu względem napięcia (czysta cewka lub kondensator), średnia moc, czyli iloczyn skalarny napięcia i prądu, jest równa zeru.
+\end{zycie}
+
+\begin{zycie}[: wykres to też kombinacja daszków]
+Każda linia z \kod{plt.plot} w tym notebooku to łamana przez punkty $(x_n, y_n)$. Matematycznie Matplotlib rysuje funkcję $\sum_n y_n e_n$, gdzie $e_n$ są daszkami z węzłami w punktach siatki. Funkcja \kod{np.interp}, z której budujemy daszki, robi to samo co rysowanie łamanej, tylko zwraca liczby zamiast linii. Zrzut ekranu wykresu ,,projection Pf'' i ,,f at the knots'' pokazuje różnicę dwóch sposobów wyboru współczynników tej samej łamanej.
+\end{zycie}
+
+\begin{zycie}[: linia trendu w arkuszu kalkulacyjnym]
+Gdy w arkuszu dopasowujemy ,,linię trendu'' do punktów pomiarowych, program rozwiązuje dokładnie układ $Gc = b$ z sekcji ,,Projection onto the spline space'': szuka kombinacji zadanych funkcji najbliższej danym w sensie sumy kwadratów odchyleń. Dlatego linia trendu zwykle \emph{nie przechodzi} przez żaden z punktów, tak jak nasz rzut nie przechodzi przez zielone kropki $f(t_k)$.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 1: nagłówek modułu \kod{hilbert.py}}
+Studenci tworzą plik \kod{src/wavelets\_lab/hilbert.py}.
+\begin{lstlisting}
+"""Hilbert-space tools on sampled functions (week 4).
+
+Functions on an interval are represented by their samples on a uniform grid,
+and the inner product of :math:`L^2` is approximated by the Riemann sum
+``h * sum(f * conj(g))`` with the grid step ``h``. A family of functions is a
+two-dimensional array whose rows are the sampled functions.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+Array = NDArray[np.inexact]
+\end{lstlisting}
+Do omówienia: moduł importuje tylko NumPy. Alias \kod{Array = NDArray[np.inexact]} oznacza ,,tablicę liczb rzeczywistych \emph{lub} zespolonych'' (\kod{np.inexact} to wspólny nadtyp \kod{np.floating} i \kod{np.complexfloating}); funkcje modułu działają dla funkcji zespolonych, choć w notebooku wszystkie są rzeczywiste. Konwencja: \textbf{rodzina funkcji to tablica 2D, jedna funkcja w jednym wierszu}.
+
+\subsection{Krok 2: \kod{inner\_product} i \kod{norm}}
+\begin{lstlisting}
+def inner_product(f: ArrayLike, g: ArrayLike, step: float = 1.0) -> complex:
+    r"""Approximate the :math:`L^2` inner product of two sampled functions."""
+    return complex(step * np.vdot(np.asarray(g), np.asarray(f)))
+
+
+def norm(f: ArrayLike, step: float = 1.0) -> float:
+    """Return the norm induced by :func:`inner_product`."""
+    return float(np.sqrt(inner_product(f, f, step).real))
+\end{lstlisting}
+Do omówienia: \kod{np.vdot(a, b)} liczy $\sum \overline{a_n}\, b_n$, czyli sprzęga \emph{pierwszy} argument. Nasz iloczyn sprzęga drugi, więc wywołujemy \py{np.vdot(g, f)}: wynik to $\sum f_n\overline{g_n}$. Zamiana kolejności daje sprzężoną liczbę, co dla funkcji rzeczywistych jest niewidoczne, a dla zespolonych jest błędem. Wynik zawsze zamieniamy na pythonowe \kod{complex}, nawet dla danych rzeczywistych: wtedy część urojona jest równa $0$. W \kod{norm} bierzemy \kod{.real}, bo $\langle f,f\rangle$ jest rzeczywiste i nieujemne, a \kod{np.sqrt} z liczby zespolonej zwróciłoby liczbę zespoloną. Litera \kod{r} przed docstringiem oznacza napis ,,surowy'' (odwrotne ukośniki nie są interpretowane).
+
+\begin{pytanie}
+Dlaczego w \kod{norm} nie wystarczy \py{np.sqrt(np.sum(f**2) * step)}? (Odpowiedź: dla funkcji zespolonej $f^2 \ne |f|^2$; np. dla $f = i$ dostalibyśmy pierwiastek z liczby ujemnej. Iloczyn skalarny ze sprzężeniem daje zawsze $|f|^2$.)
+\end{pytanie}
+
+\subsection{Krok 3: notebook, ortogonalność $\sin$ i $\cos$}
+Pierwsza komórka:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import hilbert
+\end{lstlisting}
+\begin{lstlisting}
+grid = np.linspace(0.0, 1.0, 501)
+step = grid[1] - grid[0]
+sine, cosine = np.sin(2 * np.pi * grid), np.cos(2 * np.pi * grid)
+hilbert.inner_product(sine, cosine, step), hilbert.norm(sine, step) ** 2
+\end{lstlisting}
+\begin{oczekiwane}
+Krotka \kod{((-2.0076018959414972e-18+0j), 0.5000000000000001)}. Pierwsza liczba jest zespolona (z zerową częścią urojoną) i praktycznie równa $0$: ortogonalność. Druga to $\|\sin 2\pi x\|^2 = \tfrac12$ z dokładnością do ostatniej cyfry. Krok siatki \kod{step} to $0{,}002$ (500 odcinków między 501 punktami).
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego krok to \kod{grid[1] - grid[0]}, a nie $1/501$? (Odpowiedź: 501 punktów od $0$ do $1$ włącznie dzieli odcinek na 500 części, więc $h = 1/500$. Liczenie kroku z tablicy chroni przed tym błędem ,,o jeden''.)
+\end{pytanie}
+
+\subsection{Krok 4: funkcje daszkowe i macierz Grama w module}
+\begin{lstlisting}
+def hat_functions(grid: ArrayLike, knots: ArrayLike) -> FloatArray:
+    """Sample the piecewise linear "hat" splines on a grid."""
+    points = np.asarray(grid, dtype=np.float64)
+    nodes = np.asarray(knots, dtype=np.float64)
+    identity = np.eye(nodes.size)
+    return np.vstack([np.interp(points, nodes, row) for row in identity])
+
+
+def gram_matrix(family: ArrayLike, step: float = 1.0) -> Array:
+    """Return the Gram matrix ``G[i, j] = <e_j, e_i>`` of a family."""
+    rows = np.atleast_2d(np.asarray(family))
+    return np.asarray(step * (rows.conj() @ rows.T))
+\end{lstlisting}
+Do omówienia \kod{hat\_functions}: $k$-ty daszek to łamana interpolująca dane ,,$1$ w węźle $k$, $0$ w pozostałych'', czyli $k$-ty wiersz macierzy jednostkowej. \kod{np.interp} liczy właśnie interpolację liniową, więc nie potrzeba żadnego wzoru z $\max$ ani pętli po punktach. Lista składana (\emph{list comprehension}) tworzy listę wierszy, a \kod{np.vstack} składa je w tablicę $(K+1)\times N$.
+
+Do omówienia \kod{gram\_matrix}: \kod{np.atleast\_2d} pozwala podać też pojedynczą funkcję (1D), która staje się rodziną jednoelementową. Iloczyn \kod{rows.conj() @ rows.T} ma w miejscu $[i,j]$ sumę $\sum_m \overline{e_i[m]}\,e_j[m]$, czyli $\langle e_j, e_i\rangle$. Uwaga na kolejność indeksów: to $\langle e_j, e_i\rangle$, a nie $\langle e_i, e_j\rangle$; dla funkcji rzeczywistych nie ma różnicy, dla zespolonych $G$ przechodzi w $\overline{G}$.
+
+\subsection{Krok 5: notebook, wykres daszków i ich macierz Grama}
+\begin{lstlisting}
+knots = np.linspace(0.0, 1.0, 6)
+hats = hilbert.hat_functions(grid, knots)
+plt.figure(figsize=(8, 3))
+for index, row in enumerate(hats):
+    plt.plot(grid, row, label=f"e_{index}")
+plt.xlabel("x")
+plt.ylabel("e_k(x)")
+plt.title("hat functions")
+plt.legend(ncol=6)
+plt.show()
+np.round(hilbert.gram_matrix(hats, step).real, 3)
+\end{lstlisting}
+\begin{oczekiwane}
+Wykres sześciu daszków: każdy równy $1$ w swoim węźle ($0, 0{,}2, \dots, 1$) i $0$ w pozostałych; skrajne to połówki. \kod{hats.shape} to \kod{(6, 501)}. Wypisana macierz:
+\begin{lstlisting}
+array([[0.068, 0.033, 0.   , 0.   , 0.   , 0.   ],
+       [0.033, 0.133, 0.033, 0.   , 0.   , 0.   ],
+       [0.   , 0.033, 0.133, 0.033, 0.   , 0.   ],
+       [0.   , 0.   , 0.033, 0.133, 0.033, 0.   ],
+       [0.   , 0.   , 0.   , 0.033, 0.133, 0.033],
+       [0.   , 0.   , 0.   , 0.   , 0.033, 0.068]])
+\end{lstlisting}
+Trójdiagonalna: na przekątnej $2h/3\approx 0{,}133$, w rogach (połówki daszków) $h/3\approx 0{,}067$, które suma Riemanna z oboma końcami zawyża do $0{,}0677$ (stąd $0{,}068$), obok przekątnej $h/6\approx 0{,}033$, dalej zera.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego poza trzema przekątnymi są zera? (Odpowiedź: daszki $e_i$ i $e_j$ dla $|i-j|\ge 2$ mają rozłączne nośniki, więc iloczyn $e_i e_j$ jest wszędzie zerem.)
+\end{pytanie}
+
+\subsection{Krok 6: stałe Riesza}
+\begin{lstlisting}
+def riesz_bounds(family: ArrayLike, step: float = 1.0) -> tuple[float, float]:
+    """Return the optimal Riesz bounds ``A`` and ``B`` of a finite family."""
+    eigenvalues = np.linalg.eigvalsh(gram_matrix(family, step))
+    return float(eigenvalues[0]), float(eigenvalues[-1])
+\end{lstlisting}
+Do omówienia: \kod{eigvalsh} (,,h'' od \emph{Hermitian}) jest przeznaczona dla macierzy hermitowskich: zwraca wartości własne rzeczywiste i \textbf{posortowane rosnąco}, dlatego pierwsza to $A$, a ostatnia to $B$. Ogólne \kod{np.linalg.eigvals} nie sortuje i może zwrócić liczby z drobną częścią urojoną.
+
+Komórka notebooka:
+\begin{lstlisting}
+hilbert.riesz_bounds(hats, step), hilbert.riesz_bounds(np.eye(4))
+\end{lstlisting}
+\begin{oczekiwane}
+\kod{((0.049646602542577814, 0.19001201276063723), (1.0, 1.0))}. Dla daszków $0 < A \approx 0{,}0496 < B \approx 0{,}190$: rodzina jest liniowo niezależna (baza Riesza swojej powłoki), ale nie ortonormalna. Dla wierszy macierzy jednostkowej $4\times4$ (baza standardowa $\ell^2$, krok domyślny $1$) obie stałe są równe $1$.
+\end{oczekiwane}
+\begin{pytanie}
+Co by się stało z $A$, gdybyśmy do rodziny daszków dopisali siódmy wiersz równy sumie dwóch pierwszych? (Odpowiedź: rodzina byłaby liniowo zależna, $G$ osobliwa, więc $A = 0$ z dokładnością do błędów zaokrągleń.)
+\end{pytanie}
+
+\subsection{Krok 7: Gram--Schmidt i test ortonormalności}
+\begin{lstlisting}
+def gram_schmidt(
+    family: ArrayLike, step: float = 1.0, tolerance: float = 1e-10
+) -> Array:
+    """Orthonormalize a family with the modified Gram-Schmidt process."""
+    rows = np.atleast_2d(np.asarray(family))
+    dtype = np.result_type(rows.dtype, np.float64)
+    basis: list[Array] = []
+    for vector in rows.astype(dtype):
+        residual = vector.copy()
+        for element in basis:
+            residual = residual - inner_product(residual, element, step) * element
+        length = norm(residual, step)
+        if length > tolerance:
+            basis.append(residual / length)
+    if not basis:
+        return np.zeros((0, rows.shape[1]), dtype=dtype)
+    return np.asarray(np.vstack(basis))
+
+
+def is_orthonormal(family: ArrayLike, step: float = 1.0, atol: float = 1e-8) -> bool:
+    """Check whether a family is orthonormal."""
+    gram = gram_matrix(family, step)
+    return bool(np.allclose(gram, np.eye(gram.shape[0]), atol=atol))
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item \kod{np.result\_type(rows.dtype, np.float64)} wybiera typ, który pomieści i dane, i \kod{float64}: dla liczb całkowitych lub \kod{float64} będzie to \kod{float64}, dla zespolonych \kod{complex128}. Dzięki temu cała praca odbywa się na liczbach zmiennoprzecinkowych także wtedy, gdy rodzina zostanie podana jako tablica liczb całkowitych (np. wektory bazy standardowej wpisane ręcznie jako \kod{[[1, 0], [1, 1]]}).
+  \item Pętla wewnętrzna używa bieżącego \kod{residual} (wariant zmodyfikowany).
+  \item \kod{inner\_product} zwraca pythonowe \kod{complex}, więc \kod{residual} staje się tablicą \kod{complex128} nawet dla danych rzeczywistych. Dlatego w notebooku przy rysowaniu pojawia się \kod{.real}.
+  \item Wektory o normie reszty $\le$ \kod{tolerance} są pomijane: wynik może mieć mniej wierszy niż wejście. Pusty wynik ma kształt \kod{(0, N)}, a nie \kod{(0,)}, żeby dalej był ,,rodziną''.
+  \item \kod{np.vstack} wymaga niepustej listy, stąd osobny przypadek.
+  \item \kod{is\_orthonormal} porównuje $G$ z $I$ z tolerancją bezwzględną \kod{atol}; \kod{bool(...)} zamienia \kod{numpy.bool\_} na zwykły \kod{bool}.
+\end{itemize}
+
+Komórka notebooka:
+\begin{lstlisting}
+basis = hilbert.gram_schmidt(hats, step)
+plt.figure(figsize=(8, 3))
+for index, row in enumerate(basis):
+    plt.plot(grid, row.real, label=f"u_{index}")
+plt.xlabel("x")
+plt.ylabel("u_k(x)")
+plt.title("orthonormalized hat functions")
+plt.legend(ncol=6)
+plt.show()
+hilbert.is_orthonormal(basis, step), hilbert.is_orthonormal(hats, step)
+\end{lstlisting}
+\begin{oczekiwane}
+Wynik \kod{(True, False)}. \kod{basis} ma kształt \kod{(6, 501)} i typ \kod{complex128} (części urojone zerowe). Na wykresie sześć łamanych z załamaniami tylko w węzłach $0, 0{,}2, \dots, 1$: $u_0$ to przeskalowana połówka daszka (wartość około $3{,}84$ w zerze), kolejne mają wyraźne ujemne fragmenty po lewej stronie (np. $u_1$ zaczyna się od około $-1{,}44$ w $x=0$), a $u_5$ ma największy szczyt w $x=1$. Kolejne funkcje nie są przesunięciami jednej funkcji: Gram--Schmidt zależy od kolejności i ,,psuje'' symetrię rodziny.
+\end{oczekiwane}
+\begin{pytanie}
+Czy po ortonormalizacji funkcje nadal mają małe nośniki, jak daszki? (Odpowiedź: nie w pełni: $u_k$ jest kombinacją $e_0,\dots,e_k$, więc jej nośnik to cały odcinek $[0, t_{k+1}]$, choć wartości daleko od $t_k$ są małe. Lokalność i ortogonalność naraz to dokładnie to, co dają falki.)
+\end{pytanie}
+
+\subsection{Krok 8: współczynniki rozwinięcia, synteza, rzut}
+\begin{lstlisting}
+def expansion_coefficients(f: ArrayLike, family: ArrayLike, step: float = 1.0) -> Array:
+    """Return the coefficients of the orthogonal projection of ``f``."""
+    rows = np.atleast_2d(np.asarray(family))
+    right_side = step * (rows.conj() @ np.asarray(f))
+    return np.asarray(np.linalg.solve(gram_matrix(rows, step), right_side))
+
+
+def synthesize(coefficients: ArrayLike, family: ArrayLike) -> Array:
+    """Return the linear combination ``sum_k c_k e_k``."""
+    return np.asarray(np.asarray(coefficients) @ np.atleast_2d(np.asarray(family)))
+
+
+def project(f: ArrayLike, family: ArrayLike, step: float = 1.0) -> Array:
+    """Project ``f`` orthogonally onto the span of a family."""
+    return synthesize(expansion_coefficients(f, family, step), family)
+\end{lstlisting}
+Do omówienia: prawa strona \kod{right\_side} ma składowe $h\sum_m \overline{e_i[m]}\, f[m] = \langle f, e_i\rangle$, policzone jednym mnożeniem macierz razy wektor. Układ $Gc=b$ rozwiązujemy przez \kod{np.linalg.solve}, a \textbf{nie} przez \kod{np.linalg.inv(G) @ b}: rozwiązanie układu jest szybsze i dokładniejsze. \kod{synthesize} to iloczyn wektor (długość $n$) razy macierz $(n, N)$: wynik to $\sum_k c_k\cdot(\text{wiersz } k)$. Funkcja \kod{project} jest więc złożeniem ,,analiza, potem synteza'': ten sam schemat zobaczymy w transformacji falkowej.
+
+Komórka notebooka:
+\begin{lstlisting}
+f = np.sin(2 * np.pi * grid) + grid**2
+projection = hilbert.project(f, hats, step).real
+plt.figure(figsize=(8, 4))
+plt.plot(grid, f, label="f")
+plt.plot(grid, projection, label="projection Pf")
+plt.plot(knots, np.interp(knots, grid, f), "o", label="f at the knots")
+plt.xlabel("x")
+plt.ylabel("value")
+plt.legend()
+plt.show()
+residual = f - projection
+(
+    hilbert.norm(residual, step),
+    np.round([hilbert.inner_product(residual, e, step).real for e in hats], 10),
+)
+\end{lstlisting}
+\begin{oczekiwane}
+Na wykresie łamana $Pf$ blisko $f$, ale \textbf{nie} przechodząca przez zielone kropki $f(t_k)$: np. w $t_1 = 0{,}2$ współczynnik rzutu to około $1{,}10$, a $f(0{,}2)\approx 0{,}99$; w $t_3=0{,}6$ odpowiednio $-0{,}32$ i $-0{,}23$. Łamana ,,wychodzi'' ponad garby funkcji, bo minimalizuje błąd na całym odcinku. Wynik komórki: \kod{(0.047325021549009236, array([-0.,  0.,  0., -0., -0.,  0.]))}: błąd $\|f-Pf\|\approx 0{,}0473$ i iloczyny reszty z daszkami równe zeru do 10 miejsc po przecinku (ortogonalność reszty).
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego współczynniki rzutu w bazie daszków to jednocześnie wartości łamanej $Pf$ w węzłach? (Odpowiedź: $e_k(t_j) = \delta_{kj}$, więc $Pf(t_j) = \sum_k c_k e_k(t_j) = c_j$.) Jaki błąd ma łamana przez punkty $f(t_k)$? (Odpowiedź: około $0{,}099$, dwa razy więcej niż rzut; można to sprawdzić przez \py{hilbert.norm(f - np.interp(grid, knots, np.interp(knots, grid, f)), step)}.)
+\end{pytanie}
+
+\subsection{Krok 9: ćwiczenie, więcej węzłów}
+\begin{lstlisting}
+intervals = [5, 10, 20, 40, 80]
+errors, ratios = [], []
+for n in intervals:
+    family = hilbert.hat_functions(grid, np.linspace(0.0, 1.0, n + 1))
+    errors.append(hilbert.norm(f - hilbert.project(f, family, step), step))
+    lower, upper = hilbert.riesz_bounds(family, step)
+    ratios.append(upper / lower)
+spacing = 1 / np.array(intervals)
+plt.figure(figsize=(6, 4))
+plt.loglog(spacing, errors, "o-", label="error ||f - Pf||")
+plt.loglog(spacing, spacing**2, "k--", label="slope 2 (h^2)")
+plt.xlabel("knot spacing h")
+plt.ylabel("L2 error")
+plt.legend()
+plt.show()
+np.round(ratios, 3)
+\end{lstlisting}
+\begin{oczekiwane}
+Wykres log--log: punkty błędu leżą na prostej równoległej do przerywanej prostej $h^2$ (nachylenie 2). Błędy dla $5, 10, 20, 40, 80$ odcinków: około $0{,}0473$, $0{,}0109$, $0{,}00266$, $0{,}00066$, $0{,}00016$; każde podwojenie liczby odcinków zmniejsza błąd około 4 razy. Wynik komórki: \kod{array([3.827, 3.83 , 3.755, 3.573, 3.264])}: stosunek $B/A$ pozostaje ograniczony (między około $3{,}3$ a $3{,}8$), choć same stałe maleją jak $h$ (np. dla 80 odcinków $A\approx 0{,}0038$, $B\approx 0{,}0125$).
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego $B/A$ lekko maleje dla 80 odcinków, zamiast dążyć do wartości granicznej $3$? (Odpowiedź: dla $h = 1/80 = 0{,}0125$ na jeden odcinek przypada tylko $6{,}25$ kroku siatki $0{,}002$, więc suma Riemanna przestaje dobrze przybliżać całki; w dodatku rodzina na odcinku ma brzegi. To efekt dyskretyzacji, nie własność daszków.)
+\end{pytanie}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Obliczenia na tablicach \kod{numpy.ndarray} (opisane w tygodniu 1). Na tych zajęciach używamy dodatkowo modułu algebry liniowej \kod{np.linalg} (rozwiązywanie układów, wartości własne) oraz liczb zespolonych.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy (opisane w tygodniu 1). Nowe: legenda w kilku kolumnach i osie logarytmiczne.
+  \item[\kod{numpy.typing}] Typy do adnotacji: \kod{ArrayLike} (,,cokolwiek, co przyjmie \kod{np.asarray}'') i \kod{NDArray[...]} (tablica o danym typie elementów).
+  \item[\kod{wavelets\_lab.hilbert}] Moduł kursu z tego tygodnia (plik \kod{src/wavelets\_lab/hilbert.py}); importowany w notebooku jako \kod{from wavelets\_lab import hilbert}, funkcje wywołujemy \kod{hilbert.nazwa(...)}.
+\end{description}
+
+\subsection{Tworzenie tablic i funkcje elementarne NumPy}
+\funkcja{np.linspace(start, stop, num=50)}{NumPy}
+Zwraca \kod{num} równo rozłożonych liczb od \kod{start} do \kod{stop} \textbf{włącznie} (domyślnie \kod{endpoint=True}). Krok to $(\text{stop}-\text{start})/(\text{num}-1)$: dla \kod{np.linspace(0.0, 1.0, 501)} jest to $0{,}002$, a dla \kod{np.linspace(0.0, 1.0, 6)} węzły $0, 0{,}2, \dots, 1$. Pułapka: $n$ punktów to $n-1$ odcinków (stąd \kod{n + 1} w ćwiczeniu). Wynik ma typ \kod{float64}.
+
+\funkcja{np.pi, np.sin(x), np.cos(x)}{NumPy}
+Stała $\pi$ i funkcje trygonometryczne liczone element po elemencie (argument w radianach). \kod{np.sin(2 * np.pi * grid)} to próbki $\sin 2\pi x$ na całej siatce naraz.
+
+\funkcja{x ** 2}{operator potęgowania}
+Potęga element po elemencie; \kod{grid**2} to próbki $x^2$. Nie mylić z potęgą macierzy.
+
+\funkcja{np.eye(n)}{NumPy}
+Macierz jednostkowa $n\times n$ typu \kod{float64}. Jej wiersze to wektory bazy standardowej $\ell^2$; w \kod{hat\_functions} wiersz $k$ to dane ,,1 w węźle $k$, 0 w pozostałych'', a w \kod{is\_orthonormal} wzorzec, z którym porównujemy $G$. W notebooku \kod{np.eye(4)} jest rodziną ortonormalną z $A=B=1$.
+
+\funkcja{np.zeros(shape, dtype=float)}{NumPy}
+Tablica zer o podanym kształcie i typie. W \kod{gram\_schmidt} tworzy pustą rodzinę kształtu \kod{(0, N)}.
+
+\funkcja{np.array(lista)}{NumPy}
+Tworzy tablicę z listy (zawsze kopiuje dane). W ćwiczeniu \kod{1 / np.array(intervals)} zamienia listę liczb odcinków na tablicę odstępów $h$; na zwykłej liście dzielenie by nie zadziałało.
+
+\funkcja{np.asarray(a, dtype=None)}{NumPy}
+Zamienia obiekt tablicopodobny na \kod{ndarray} bez kopiowania, gdy to możliwe (opisane w tygodniu 1). Pierwsza linia każdej funkcji modułu.
+
+\funkcja{np.atleast\_2d(a)}{NumPy}
+Zwraca tablicę o co najmniej dwóch wymiarach: skalar staje się \kod{(1, 1)}, wektor długości $N$ staje się wierszem \kod{(1, N)}, tablice 2D i wyższe nie są zmieniane. Dzięki temu funkcje modułu przyjmują jako ,,rodzinę'' także pojedynczą funkcję.
+
+\funkcja{np.vstack(lista\_tablic)}{NumPy}
+Skleja tablice pionowo (wierszami). Wektory 1D długości $N$ stają się wierszami wyniku $(k, N)$. Wymaga niepustej listy i jednakowej liczby kolumn; dla pustej listy zgłasza \kod{ValueError}.
+
+\funkcja{np.interp(x, xp, fp)}{NumPy}
+Interpolacja liniowa: dla punktów \kod{x} zwraca wartości łamanej przechodzącej przez punkty $(\text{xp}_i, \text{fp}_i)$. \kod{xp} musi być rosnące (funkcja tego nie sprawdza, przy złej kolejności wynik jest bezsensowny). Poza zakresem \kod{xp} zwraca wartości skrajne \kod{fp[0]}, \kod{fp[-1]} (stała ekstrapolacja). Tylko dla danych 1D. Użycie w kursie: (1) \kod{np.interp(points, nodes, row)} w \kod{hat\_functions} buduje daszek; (2) \kod{np.interp(knots, grid, f)} w notebooku odczytuje wartości próbkowanej funkcji w węzłach (węzły leżą w punktach siatki, więc to dokładne wartości $f(t_k)$).
+
+\funkcja{np.round(a, decimals=0)}{NumPy}
+Zaokrągla do podanej liczby miejsc po przecinku (połówki do parzystej). Służy tylko do czytelnego wypisania; nie zmienia obiektu wejściowego. Wynik \kod{-0.} oznacza bardzo małą liczbę ujemną zaokrągloną do zera. Działa też na liście liczb (zamienia ją na tablicę).
+
+\funkcja{np.sqrt(x)}{NumPy}
+Pierwiastek element po elemencie. Dla liczby zespolonej zwraca liczbę zespoloną, dla ujemnej rzeczywistej daje \kod{nan} z ostrzeżeniem, dlatego w \kod{norm} najpierw bierzemy \kod{.real}.
+
+\subsection{Liczby zespolone, sprzężenie, iloczyny}
+\funkcja{np.vdot(a, b)}{NumPy}
+Iloczyn skalarny wektorów ze sprzężeniem \textbf{pierwszego} argumentu: $\sum_n \overline{a_n}\,b_n$. Tablice wielowymiarowe są wcześniej spłaszczane. Zwraca skalar NumPy (\kod{float64} lub \kod{complex128}). Różni się od \kod{np.dot(a, b)}, które nie sprzęga. W kursie \kod{np.vdot(g, f)} $= \sum f_n \overline{g_n}$.
+
+\funkcja{a.conj(), np.conj(a)}{metoda ndarray / NumPy}
+Sprzężenie zespolone element po elemencie; dla tablicy rzeczywistej zwraca ją bez zmian (kopię lub tę samą tablicę). W \kod{gram\_matrix} i \kod{expansion\_coefficients} realizuje sprzężenie w definicji iloczynu skalarnego.
+
+\funkcja{a.real}{atrybut ndarray / liczby complex}
+Część rzeczywista. Dla tablicy zespolonej to widok na części rzeczywiste, dla rzeczywistej sama tablica. W notebooku: \kod{gram\_matrix(...).real} (macierz jest rzeczywista, ale typ może być zespolony), \kod{row.real} przy rysowaniu wyniku Grama--Schmidta (\kod{plt.plot} dla tablicy zespolonej rysuje tylko część rzeczywistą i wypisuje ostrzeżenie), \kod{project(...).real}.
+
+\funkcja{complex(x), float(x), bool(x)}{wbudowane}
+Zamieniają skalar NumPy na zwykłą liczbę Pythona. \kod{complex(...)} w \kod{inner\_product} sprawia, że wynik zawsze jest typu \kod{complex} (dla danych rzeczywistych z \kod{+0j}). Konsekwencja: mnożenie \kod{complex} przez tablicę \kod{float64} daje tablicę \kod{complex128}.
+
+\funkcja{A @ B, A.T}{operator mnożenia macierzy, transpozycja (NumPy)}
+Mnożenie macierzowe i transpozycja (opisane w tygodniu 1). W tym tygodniu: macierz $(n,N)$ \kod{@} macierz $(N,n)$ daje macierz Grama $(n,n)$; macierz $(n,N)$ \kod{@} wektor $(N,)$ daje wektor $(n,)$ (prawa strona równań normalnych); wektor $(n,)$ \kod{@} macierz $(n,N)$ daje wektor $(N,)$ (synteza). NumPy traktuje wektor 1D jako wiersz lub kolumnę, zależnie od strony.
+
+\subsection{Algebra liniowa: \kod{np.linalg}}
+\funkcja{np.linalg.solve(A, b)}{NumPy, moduł algebry liniowej}
+Rozwiązuje układ $Ax = b$ dla kwadratowej, nieosobliwej macierzy $A$ (rozkład LU z wyborem elementu głównego, LAPACK). \kod{b} może być wektorem lub macierzą (wtedy kolumny to osobne prawe strony). Dla macierzy osobliwej zgłasza \kod{LinAlgError: Singular matrix}; dla bardzo źle uwarunkowanej zwraca wynik bez ostrzeżenia, ale niedokładny. Lepsze niż \kod{np.linalg.inv(A) @ b}: mniej działań i mniejsze błędy.
+
+\funkcja{np.linalg.eigvalsh(a)}{NumPy, moduł algebry liniowej}
+Wartości własne macierzy hermitowskiej (rzeczywistej symetrycznej lub zespolonej hermitowskiej). Zwraca tablicę \kod{float64} posortowaną \textbf{rosnąco}. Używa tylko jednego trójkąta macierzy (domyślnie dolnego, \kod{UPLO="L"}) i \emph{nie sprawdza}, czy macierz rzeczywiście jest hermitowska. Nie liczy wektorów własnych (do tego służy \kod{np.linalg.eigh}).
+
+\funkcja{np.allclose(a, b, rtol=1e-05, atol=1e-08)}{NumPy}
+\kod{True}, gdy dla wszystkich elementów $|a - b| \le \text{atol} + \text{rtol}\cdot|b|$. Porównanie przybliżone, bo równość \kod{==} liczb zmiennoprzecinkowych prawie nigdy nie zachodzi dokładnie. Zwraca \kod{numpy.bool\_}, stąd \kod{bool(...)} w \kod{is\_orthonormal}. Pułapka: przy porównywaniu z zerem liczy się tylko \kod{atol}.
+
+\subsection{Typy elementów}
+\funkcja{np.result\_type(*typy)}{NumPy}
+Zwraca typ, do którego NumPy sprowadziłby wynik działania na podanych typach (reguły promocji): \kod{np.result\_type(np.int64, np.float64)} to \kod{float64}, \kod{np.result\_type(np.complex128, np.float64)} to \kod{complex128}.
+
+\funkcja{a.astype(dtype), a.copy()}{metody ndarray}
+\kod{astype} zwraca kopię w nowym typie (opisane w tygodniu 1). \kod{copy} zwraca kopię danych: w \kod{gram\_schmidt} \kod{vector.copy()} gwarantuje, że modyfikacje reszty nie zmienią danych wejściowych (tu i tak każde odejmowanie tworzy nową tablicę, więc kopia jest ostrożnością).
+
+\funkcja{np.inexact, np.float64, np.complex128}{typy NumPy}
+\kod{np.float64} to liczby rzeczywiste podwójnej precyzji, \kod{np.complex128} zespolone (dwie liczby \kod{float64}). \kod{np.inexact} to abstrakcyjny nadtyp wszystkich typów zmiennoprzecinkowych i zespolonych, używany w aliasie \kod{Array}.
+
+\funkcja{a.shape, a.size, a.ndim}{atrybuty ndarray}
+Kształt, liczba elementów, liczba wymiarów (opisane w tygodniu 1). \kod{nodes.size} w \kod{hat\_functions} to liczba węzłów, \kod{gram.shape[0]} w \kod{is\_orthonormal} liczba funkcji w rodzinie, \kod{rows.shape[1]} w \kod{gram\_schmidt} liczba próbek.
+
+\subsection{Matplotlib}
+\funkcja{plt.figure(figsize=(w, h))}{matplotlib.pyplot}
+Nowa figura o rozmiarze w calach (opisane w tygodniu 1).
+
+\funkcja{plt.plot(x, y, fmt, label=...)}{matplotlib.pyplot}
+Łamana przez punkty $(x_i, y_i)$. Trzeci argument to skrócony styl: \kod{"o"} same kółka bez linii, \kod{"o-"} kółka połączone linią, \kod{"k--"} czarna linia przerywana. \kod{label} to podpis w legendzie. Dla danych zespolonych rysuje część rzeczywistą z ostrzeżeniem \kod{ComplexWarning}.
+
+\funkcja{plt.legend(ncol=1)}{matplotlib.pyplot}
+Rysuje legendę z podpisów \kod{label}. \kod{ncol=6} układa sześć wpisów w jednym wierszu, żeby legenda nie zasłaniała wykresu. Bez argumentu \kod{loc} Matplotlib sam wybiera miejsce z najmniejszą liczbą punktów danych.
+
+\funkcja{plt.loglog(x, y, fmt, label=...)}{matplotlib.pyplot}
+Jak \kod{plt.plot}, ale obie osie są logarytmiczne. Zależność potęgowa $y = Cx^p$ jest na takim wykresie prostą o nachyleniu $p$. Wartości muszą być dodatnie (zera i liczby ujemne są pomijane).
+
+\funkcja{plt.xlabel, plt.ylabel, plt.title, plt.show}{matplotlib.pyplot}
+Podpisy osi, tytuł, wyświetlenie (opisane w tygodniu 1).
+
+\subsection{Elementy języka Python}
+\funkcja{enumerate(iterowalny)}{wbudowana}
+Daje pary \kod{(indeks, element)}; iterowanie po tablicy 2D przechodzi po jej \textbf{wierszach}, więc \kod{for index, row in enumerate(hats)} daje kolejne daszki.
+
+\funkcja{[wyrażenie for x in kolekcja]}{lista składana}
+Tworzy listę wyników. W \kod{hat\_functions} lista daszków, w notebooku lista iloczynów skalarnych reszty z daszkami.
+
+\funkcja{lista.append(x), lower, upper = para}{metoda list, rozpakowanie krotki}
+\kod{append} dopisuje element na końcu listy (w \kod{gram\_schmidt} i w ćwiczeniu). Rozpakowanie przypisuje elementy krotki zwróconej przez \kod{riesz\_bounds} dwóm zmiennym.
+
+\funkcja{tuple[float, float], list[Array], r"..."}{adnotacje typów, napis surowy}
+Adnotacje opisują typ wyniku i zmiennych (sprawdza je \kod{mypy}). Napis z przedrostkiem \kod{r} nie interpretuje odwrotnych ukośników, przydatne w docstringach z \kod{:math:}.
+
+\funkcja{f"e\_\{index\}"}{f-string}
+Napis z wstawioną wartością (opisane w tygodniu 1): podpisy \kod{e\_0}, \dots, \kod{e\_5} w legendzie.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.hilbert}}
+We wszystkich funkcjach \emph{rodzina} to tablica 2D z jedną funkcją w wierszu, a \kod{step} to krok siatki $h$ (domyślnie $1$, czyli przestrzeń $\ell^2$).
+
+\funkcja{inner\_product(f, g, step=1.0) -> complex}{wavelets\_lab.hilbert}
+Przybliżony iloczyn skalarny $\langle f, g\rangle = h\sum f_n\overline{g_n}$: liniowy w $f$, sprzężenie liniowy w $g$. Argumenty: dwie tablice próbek tej samej długości (inaczej \kod{np.vdot} zgłosi \kod{ValueError}). Zwraca zawsze \kod{complex}. Pułapka: zamiana kolejności \kod{f}, \kod{g} daje liczbę sprzężoną.
+
+\funkcja{norm(f, step=1.0) -> float}{wavelets\_lab.hilbert}
+Norma $\sqrt{\langle f,f\rangle}$, nieujemny \kod{float}. W notebooku: \kod{norm(sine, step) ** 2} $\approx 0{,}5$, błąd rzutu \kod{norm(f - Pf, step)}.
+
+\funkcja{hat\_functions(grid, knots) -> FloatArray}{wavelets\_lab.hilbert}
+Próbki daszków (splajnów rzędu 1) na siatce \kod{grid}: $k$-ty równy $1$ w \kod{knots[k]}, $0$ w pozostałych węzłach, liniowy pomiędzy; poza zakresem węzłów stały (równy wartości skrajnej). Węzły muszą być rosnące. Wynik: \kod{float64}, kształt \kod{(len(knots), len(grid))}. Węzły nie muszą leżeć w punktach siatki, ale wtedy maksimum próbkowanego daszka jest mniejsze od $1$.
+
+\funkcja{gram\_matrix(family, step=1.0) -> Array}{wavelets\_lab.hilbert}
+Macierz $G[i,j] = \langle e_j, e_i\rangle$ kształtu $(n,n)$, hermitowska i dodatnio półokreślona. Równa $I$ dokładnie dla rodziny ortonormalnej, odwracalna dokładnie dla liniowo niezależnej. Typ wyniku jak typ danych (dla daszków \kod{float64}).
+
+\funkcja{riesz\_bounds(family, step=1.0) -> tuple[float, float]}{wavelets\_lab.hilbert}
+Optymalne stałe Riesza $(A, B)$: najmniejsza i największa wartość własna macierzy Grama. $A=B=1$ dla rodziny ortonormalnej; $A>0$ dokładnie dla rodziny niezależnej; $B/A$ mierzy ,,odległość od ortonormalności'' (wskaźnik uwarunkowania $G$). Pułapka: dla rodziny zależnej $A$ może wyjść małą liczbą ujemną rzędu $10^{-17}$ zamiast dokładnego zera.
+
+\funkcja{gram\_schmidt(family, step=1.0, tolerance=1e-10) -> Array}{wavelets\_lab.hilbert}
+Zmodyfikowany proces Grama--Schmidta. Zwraca rodzinę ortonormalną o tej samej powłoce, jedna funkcja w wierszu; funkcje o normie reszty $\le$ \kod{tolerance} są pomijane (wynik ma wtedy mniej wierszy, w skrajnym przypadku kształt \kod{(0, N)}). Wynik ma typ zespolony (\kod{complex128}), bo współczynniki rzutów są typu \kod{complex}; części urojone są zerowe dla danych rzeczywistych. Wynik zależy od kolejności wierszy. Pułapka: \kod{tolerance} jest bezwzględne, więc przy bardzo małym kroku \kod{step} normy wszystkich funkcji są małe i trzeba je dobierać świadomie.
+
+\funkcja{is\_orthonormal(family, step=1.0, atol=1e-8) -> bool}{wavelets\_lab.hilbert}
+\kod{True}, gdy macierz Grama jest równa $I$ z tolerancją \kod{atol}. W notebooku \kod{True} dla wyniku Grama--Schmidta, \kod{False} dla daszków. Ważne: ten sam \kod{step} co przy ortonormalizacji; z krokiem $1$ rodzina ortonormalna w $L^2$ wyszłaby ,,nieortonormalna''.
+
+\funkcja{expansion\_coefficients(f, family, step=1.0) -> Array}{wavelets\_lab.hilbert (używana wewnętrznie)}
+Współczynniki $c$ rzutu ortogonalnego: rozwiązanie równań normalnych $Gc=b$, $b_i = \langle f, e_i\rangle$. Dla rodziny ortonormalnej $c_k = \langle f, e_k\rangle$, dla bazy Riesza iloczyny z bazą dualną. Rodzina musi być liniowo niezależna, inaczej \kod{np.linalg.solve} zgłosi \kod{LinAlgError} (lub zwróci niedokładny wynik dla rodziny prawie zależnej).
+
+\funkcja{synthesize(coefficients, family) -> Array}{wavelets\_lab.hilbert (używana wewnętrznie)}
+Kombinacja liniowa $\sum_k c_k e_k$: wektor $n$ współczynników razy macierz $(n,N)$. Nie potrzebuje kroku \kod{step} (to tylko dodawanie funkcji).
+
+\funkcja{project(f, family, step=1.0) -> Array}{wavelets\_lab.hilbert}
+Rzut ortogonalny $Pf$ na powłokę rodziny: \kod{synthesize(expansion\_coefficients(...), family)}. Najlepsze przybliżenie $f$ w normie $L^2$ (dyskretnej); reszta $f-Pf$ jest ortogonalna do każdej funkcji rodziny. Typ wyniku: dla daszków \kod{float64} (w notebooku i tak dopisano \kod{.real}).
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Zła kolejność w \kod{np.vdot(f, g)}: sprzęga się wtedy $f$ zamiast $g$; testy na danych rzeczywistych tego nie wykryją.
+  \item Krok siatki $1/501$ zamiast $1/500$ (pomylenie liczby punktów z liczbą odcinków), albo zapomnienie o \kod{step} i liczenie iloczynu w $\ell^2$ zamiast w $L^2$: normy wychodzą wtedy około $500$ razy za duże (kwadraty normy).
+  \item Mylenie kroku siatki ($0{,}002$) z odległością węzłów ($h=0{,}2$).
+  \item Rodzina zapisana w kolumnach zamiast w wierszach: \kod{gram\_matrix} zwraca wtedy macierz $501\times501$.
+  \item Klasyczny zamiast zmodyfikowanego Grama--Schmidta (odejmowanie rzutów oryginalnego wektora); działa tu poprawnie, ale dla rodzin bliskich zależności traci ortogonalność.
+  \item Wywołanie ogólnej funkcji \kod{np.linalg.eigvals} zamiast \kod{eigvalsh}: wartości nieposortowane, więc \kod{eigenvalues[0]} nie jest najmniejsza.
+  \item Liczenie współczynników rzutu jako $\langle f, e_k\rangle$ dla daszków, jakby były ortonormalne: wynik nie jest rzutem i reszta nie jest ortogonalna.
+  \item Oczekiwanie, że rzut przechodzi przez punkty $f(t_k)$.
+  \item Rysowanie \kod{basis} bez \kod{.real}: ostrzeżenie \kod{ComplexWarning}.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Policz ręcznie $\|e_k\|^2$ dla daszka wewnętrznego i sprawdź, że dla $h=0{,}2$ wychodzi $0{,}133$. (Odp.: $2\int_0^h (1-u/h)^2du = 2h/3$.)
+  \item Dlaczego wartość w rogu macierzy Grama to $0{,}068$, a nie $0{,}067$? (Odp.: suma Riemanna liczy punkt brzegowy z pełną wagą $h$; dodaje to $h/2\cdot 1^2 = 0{,}001$.)
+  \item Jakie są stałe Riesza rodziny ortonormalnej i dlaczego? (Odp.: $A=B=1$, bo $G=I$ i $\|\sum c_ke_k\|^2 = \|c\|^2$.)
+  \item Wywołaj funkcję \kod{hilbert.gram\_schmidt} na rodzinie z powtórzonym wierszem (np. \kod{np.vstack([hats, hats[2]])}). Ile wierszy ma wynik? (Odp.: 6, zależny wiersz jest pominięty.)
+  \item Zastąp w komórce z rzutem rodzinę \kod{hats} przez \kod{basis} (wynik Grama--Schmidta). Czy rzut się zmieni? Jakie są wtedy współczynniki? (Odp.: rzut jest ten sam, bo przestrzeń ta sama; współczynniki to po prostu $\langle f, u_k\rangle$, bo $G=I$.)
+  \item Sprawdź, że błąd interpolanta w węzłach jest większy od błędu rzutu (około $0{,}099$ wobec $0{,}047$). Czy tak musi być zawsze? (Odp.: tak, rzut minimalizuje błąd w normie $L^2$ wśród wszystkich łamanych o tych węzłach.)
+  \item Z wykresu log--log odczytaj nachylenie prostej błędu. (Odp.: około 2, błąd rzędu $h^2$.)
+\end{enumerate}
+
+\end{document}

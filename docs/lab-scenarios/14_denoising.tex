@@ -1,0 +1,641 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{14}{Odszumianie falkowe}{wavelets\_lab.denoising}{notebooks/14\_denoising.ipynb}
+
+\begin{document}
+\sloppy
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item zna model ,,sygnał plus biały szum gaussowski'' $y = f + \sigma z$ i umie go zasymulować w NumPy z ustalonym ziarnem generatora;
+  \item rozumie, dlaczego ortonormalna transformata falkowa zostawia biały szum białym, z tym samym $\sigma$, a gładki sygnał skupia w kilku dużych współczynnikach;
+  \item szacuje poziom szumu z danych odpornym estymatorem MAD, $\hat\sigma = \operatorname{med}|d_1| / 0.6745$;
+  \item zna dwa progi Donoho--Johnstone'a: uniwersalny (VisuShrink) $\sigma\sqrt{2\ln n}$ i próg SURE wybierany osobno dla każdego poziomu;
+  \item umie wyprowadzić elementarnie wzór SURE dla progowania miękkiego i wie, dlaczego minimum wystarczy szukać w punktach $t=|y_i|$;
+  \item pisze funkcje modułu \kod{wavelets\_lab.denoising}: sygnały testowe \kod{doppler} i \kod{heavisine}, \kod{estimate\_sigma}, \kod{universal\_threshold}, \kod{sure\_threshold}, \kod{denoise\_signal}, \kod{denoise\_image};
+  \item porównuje liczbowo (MSE, PSNR) i wizualnie odszumianie falkowe z filtrem Gaussa i filtrem medianowym z tygodnia 3 i umie wyjaśnić, dlaczego prosty VisuShrink dla fotografii nie wygrywa z filtrem Gaussa.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--10 min & Przypomnienie: szum gaussowski i filtry z tygodnia 3, progowanie twarde i miękkie z tygodnia 13, \kod{pywt.wavedec} z tygodnia 10. \\
+10--30 min & Teoria: model szumu, szum w bazie ortonormalnej, rzadkość reprezentacji, estymator MAD, próg uniwersalny, SURE. \\
+30--42 min & Live coding w module: nagłówek, \kod{doppler}, \kod{heavisine}, \kod{estimate\_sigma}, \kod{universal\_threshold}. \\
+42--52 min & Notebook: sygnał Doppler z szumem, współczynniki $d_1$ sygnału czystego i zaszumionego, oszacowanie $\sigma$. \\
+52--65 min & Live coding: \kod{sure\_threshold}, \kod{denoise\_signal}; notebook: VisuShrink a SURE. \\
+65--72 min & Notebook: tabela MSE dla progowania twardego i miękkiego (Doppler, HeaviSine). \\
+72--87 min & Live coding: \kod{denoise\_image}; notebook: obraz \kod{camera} z szumem $\sigma=20$, filtry klasyczne a falki, PSNR i wycinek. \\
+87--90 min & Podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Model: sygnał plus biały szum gaussowski}
+Obserwujemy $n$ próbek
+\[
+  y_i = f_i + \sigma z_i,\qquad i=0,1,\dots,n-1,
+\]
+gdzie $f=(f_i)$ to nieznany, ,,prawdziwy'' sygnał (lub obraz zapisany wierszami), $z_i$ są niezależnymi zmiennymi losowymi o rozkładzie normalnym $N(0,1)$, a $\sigma>0$ to poziom szumu. Taki szum nazywa się \textbf{białym}: wartości w różnych próbkach są niezależne i mają tę samą wariancję. Zadanie odszumiania: na podstawie $y$ zbudować $\hat f$ możliwie bliskie $f$. Jakość mierzymy błędem średniokwadratowym
+\[
+  \mathrm{MSE}(\hat f) = \frac1n\sum_{i}(\hat f_i - f_i)^2 .
+\]
+Dla samego zaszumionego sygnału $\mathrm{MSE}(y)=\frac1n\sum \sigma^2 z_i^2 \approx \sigma^2$; w notebooku $\sigma = 0.05$, więc oczekujemy około $0.0025$.
+
+Dla obrazów w skali $[0,255]$ używamy PSNR (\emph{peak signal-to-noise ratio}, tydzień 3):
+\[
+  \mathrm{PSNR} = 10\log_{10}\frac{255^2}{\mathrm{MSE}}\ \text{[dB]} .
+\]
+Szum o $\sigma = 20$ daje $\mathrm{MSE}\approx 400$, czyli $\mathrm{PSNR}\approx 10\log_{10}(65025/400)\approx 22.1$ dB. Wzrost PSNR o $10$ dB to dziesięciokrotnie mniejszy MSE, wzrost o około $6$ dB to dwukrotnie mniejsza amplituda błędu.
+
+\subsection{Sygnały testowe Donoho i Johnstone'a}
+Na odcinku $[0,1)$ próbkujemy w punktach $t_i = i/n$ dwa klasyczne sygnały testowe:
+\[
+  \text{Doppler: } f(t)=\sqrt{t(1-t)}\,\sin\frac{2.1\pi}{t+0.05},
+\]
+\[
+  \text{HeaviSine: } f(t) = 4\sin(4\pi t) - \operatorname{sgn}(t-0.3) - \operatorname{sgn}(0.72-t).
+\]
+Doppler ma obwiednię $\sqrt{t(1-t)}\le 1/2$ i ,,chwilową częstotliwość'' malejącą z bardzo dużej przy $t=0$ do małej przy $t=1$: potrzebuje więc dobrej rozdzielczości czasowej na początku i dobrej rozdzielczości częstotliwościowej na końcu, czyli dokładnie tego, co daje analiza wieloskalowa. HeaviSine to gładka sinusoida z dwoma skokami: w $t=0.3$ (o $-2$) i w $t=0.72$ (o $+2$). W notebooku dzielimy go przez $4$, żeby miał podobną amplitudę jak Doppler (zakres $[-1.5,\,1]$, skoki o $0.5$).
+
+\subsection{Szum w bazie ortonormalnej pozostaje białym szumem}
+Dyskretna transformata falkowa z falką ortogonalną (u nas \kod{db4}) i z trybem brzegowym \kod{periodization} jest przekształceniem liniowym $W$ o macierzy ortogonalnej: $W^TW=I$ (tydzień 10). Wtedy
+\[
+  Wy = Wf + \sigma\, Wz .
+\]
+Wektor $Wz$ jest gaussowski, ma średnią $0$ i macierz kowariancji $W\,I\,W^T = I$. Zatem \textbf{współczynniki falkowe szumu są znowu niezależne, o rozkładzie $N(0,1)$}, a szum rozkłada się \emph{równomiernie} na wszystkie współczynniki, z tym samym $\sigma$. Z kolei energia $\|f\|^2=\|Wf\|^2$ sygnału kawałkami gładkiego jest skupiona w kilku dużych współczynnikach: w aproksymacji i w szczegółach tylko tam, gdzie sygnał szybko się zmienia (początek Dopplera, skoki HeaviSine, krawędzie obrazu). Pozostałe współczynniki szczegółów $Wf$ są prawie zerowe, bo falka \kod{db4} ma 4 momenty zerowe i ,,nie widzi'' wielomianów stopnia $\le 3$.
+
+Wniosek: duży współczynnik szczegółu to prawie na pewno sygnał, mały to prawie na pewno szum. Wystarczy więc \textbf{wyzerować małe współczynniki szczegółów i odwrócić transformatę}. To jest cała idea odszumiania falkowego (Donoho--Johnstone, 1994). Współczynników aproksymacji nie progujemy: niosą średnie lokalne i prawie całą energię sygnału.
+
+\subsection{Progowanie twarde i miękkie (przypomnienie z tygodnia 13)}
+Dla progu $t\ge 0$:
+\[
+  \eta_H(x) = \begin{cases} x, & |x|\ge t,\\ 0, & |x|<t,\end{cases}
+  \qquad
+  \eta_S(x) = \operatorname{sgn}(x)\,\max(|x|-t,\,0).
+\]
+Twarde (,,zostaw albo zabij'') zachowuje wielkość dużych współczynników, ale jest nieciągłe w $\pm t$: współczynnik szumu, który przypadkiem przekroczy próg, zostaje w całości i daje widoczny ,,pik''. Miękkie (,,ściśnij albo zabij'') jest ciągłe i daje gładsze wyniki, ale każdy duży współczynnik traci $t$ ze swojej wielkości, więc ostre struktury są trochę spłaszczone.
+
+\subsection{Szacowanie poziomu szumu: estymator MAD}
+W praktyce $\sigma$ nie jest znane. Najdrobniejsze szczegóły $d_1$ (połowa wszystkich współczynników) są prawie czystym szumem: $d_{1,k}\approx\sigma z_k$, poza nielicznymi miejscami z krawędziami. Gdyby to był czysty szum, to dla $Z\sim N(0,1)$
+\[
+  P(|Z|\le c) = \tfrac12 \iff c = \Phi^{-1}(3/4) \approx 0.6744897502,
+\]
+czyli mediana $|Z|$ wynosi $0.6745$, a mediana $|\sigma Z|$ wynosi $0.6745\,\sigma$. Stąd estymator
+\[
+  \hat\sigma = \frac{\operatorname{med}_k |d_{1,k}|}{0.6745}.
+\]
+To tzw.\ MAD (\emph{median absolute deviation}, przy założeniu średniej zero). Mediana jest \textbf{odporna}: kilka dużych współczynników od krawędzi przesuwa ją bardzo mało, podczas gdy odchylenie standardowe zawyżyłyby one znacznie. Dla obrazu bierzemy najdrobniejsze pasmo diagonalne $cD_1$, bo zawiera najmniej struktury obrazu.
+
+\begin{zycie}[: mediana zarobków]
+Gdy do sali z 30 studentami wejdzie jeden milioner, średni dochód w sali skacze w górę, a mediana prawie się nie zmienia. W $d_1$ sygnału Doppler ,,milionerami'' są współczynniki z samego początku ($t\approx 0$), gdzie szybkie oscylacje dają realny sygnał. Mediana ich nie zauważa, więc $\hat\sigma$ mierzy sam szum.
+\end{zycie}
+
+\subsection{Próg uniwersalny (VisuShrink)}
+Jak duże może być największe z $n$ niezależnych $|Z_i|$, $Z_i\sim N(0,1)$? Elementarne oszacowanie ogona rozkładu normalnego, $P(|Z|>u)\le \frac{2}{u\sqrt{2\pi}}e^{-u^2/2}$, i nierówność $P(\max_i|Z_i|>u)\le n\,P(|Z|>u)$ dają dla $u=\sqrt{2\ln n}$
+\[
+  P\Big(\max_{i}|Z_i| > \sqrt{2\ln n}\Big) \le \frac{2n}{\sqrt{2\ln n}\sqrt{2\pi}}\cdot\frac1n = \frac{1}{\sqrt{\pi\ln n}} \xrightarrow[n\to\infty]{} 0 .
+\]
+Próg
+\[
+  t_U = \sigma\sqrt{2\ln n}
+\]
+(Donoho--Johnstone, ,,VisuShrink'') z dużym prawdopodobieństwem przewyższa \emph{wszystkie} współczynniki czystego szumu, więc progowanie nim usuwa praktycznie cały szum: wynik wygląda gładko (stąd nazwa: ,,wizualnie'' przyjemny). Ceną jest to, że znikają również słabe składniki sygnału mniejsze niż $t_U$. Liczby z notebooka: dla $n=2048$ mamy $\sqrt{2\ln 2048}\approx 3.905$, a dla obrazu $512\times512$, $n=262\,144$, $\sqrt{2\ln n}\approx 4.995$.
+
+\subsection{Próg SURE (SureShrink)}
+Zamiast jednego progu dla wszystkich poziomów można dla każdego poziomu wybrać próg, który minimalizuje \emph{oszacowanie} błędu. Weźmy współczynniki jednego poziomu, znormalizowane: $y_i = d_i/\sigma = \mu_i + z_i$, $i=1,\dots,n$, gdzie $\mu_i$ to nieznany sygnał, $z_i\sim N(0,1)$. Estymator miękki $\hat\mu = \eta_S(y)$ zapiszmy jako $\hat\mu = y + g(y)$, gdzie $g_i(y) = -\operatorname{sgn}(y_i)\min(|y_i|,t)$. Wtedy
+\[
+  \|\hat\mu-\mu\|^2 = \|z + g(y)\|^2 = \|z\|^2 + 2\sum_i z_i g_i(y) + \sum_i g_i(y)^2 .
+\]
+Mamy $E\|z\|^2 = n$, a \textbf{lemat Steina} (całkowanie przez części z gęstością gaussowską, $\varphi'(z) = -z\varphi(z)$) mówi, że $E[z_i g_i(y)] = E[\partial g_i/\partial y_i]$. Pochodna $g_i$ jest równa $-1$ dla $|y_i|<t$ i $0$ dla $|y_i|>t$. Stąd nieobciążony estymator ryzyka (\emph{Stein's Unbiased Risk Estimate}):
+\[
+  \mathrm{SURE}(t) = n - 2\,\#\{i:\ |y_i|\le t\} + \sum_{i=1}^n \min(|y_i|,t)^2,
+  \qquad E\,\mathrm{SURE}(t) = E\|\eta_S(y)-\mu\|^2 .
+\]
+SURE zależy tylko od danych, więc można go minimalizować. Ponumerujmy $|y|_{(1)}\le\dots\le|y|_{(n)}$. Dla $t$ w przedziale $\big[|y|_{(j)},\,|y|_{(j+1)}\big)$ liczba $\#\{|y_i|\le t\}=j$ jest stała, a
+\[
+  \sum_i \min(|y_i|,t)^2 = \sum_{k\le j}|y|_{(k)}^2 + (n-j)\,t^2
+\]
+rośnie z $t$. Minimum na każdym przedziale jest więc w lewym końcu: \textbf{wystarczy sprawdzić $t=0$ i $t = |y_i|$}. Dla kandydata $t_j^2 = |y|_{(j)}^2$ (oraz $t_0=0$):
+\[
+  \mathrm{SURE}_j = n - 2j + \underbrace{\textstyle\sum_{k\le j}|y|_{(k)}^2}_{\text{suma skumulowana}} + (n-j)\,t_j^2 .
+\]
+To jest dokładnie wektor \kod{risks} w kodzie. Wybrany próg mnożymy z powrotem przez $\sigma$ i ograniczamy z góry progiem uniwersalnym $\sigma\sqrt{2\ln n}$, gdzie $n$ to liczba współczynników \emph{tego poziomu}. SURE dopasowuje próg do poziomu: na grubych poziomach, gdzie jest dużo sygnału, wybiera mały próg; na najdrobniejszym, gdzie dominuje szum, większy.
+
+\begin{zycie}[: nocne zdjęcie z telefonu]
+Matryca aparatu w słabym świetle dodaje do każdego piksela niezależny losowy błąd: to jest model \kod{add\_gaussian\_noise} z $\sigma=20$. Telefon odszumia zdjęcie i często widać dokładnie to, co w ostatniej części notebooka: niebo staje się idealnie gładkie, a trawa czy włosy wyglądają ,,woskowo'' jak namalowane. Słaba tekstura ma współczynniki falkowe mniejsze niż próg, więc znika razem z szumem.
+\end{zycie}
+
+\begin{zycie}[: syrena przejeżdżającej karetki]
+Nazwa sygnału Doppler pochodzi od zjawiska Dopplera: dźwięk przejeżdżającej karetki ma częstotliwość, która w czasie spada. Sygnał \kod{doppler} robi to samo, tylko bardziej: przy $t=0$ oscyluje bardzo szybko, przy $t=1$ powoli. Najszybsze oscylacje mają małą amplitudę (obwiednia $\sqrt{t(1-t)}$) i to one pierwsze ,,toną'' w szumie na wykresie z notebooka.
+\end{zycie}
+
+\begin{zycie}[: decybele]
+PSNR podaje się w decybelach, tak jak głośność: liczy się stosunek, nie różnica. Gdy w notebooku PSNR rośnie z $22.1$ dB (obraz zaszumiony) do $27.4$ dB (filtr Gaussa $5\times5$), MSE maleje około $10^{0.53}\approx 3.4$ razy.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 0: przypomnienie funkcji z poprzednich tygodni (10 min)}
+Moduł \kod{denoising} importuje progowanie z modułu \kod{compression} (tydzień 13). Przypominamy jego kod, bez zmian:
+\begin{lstlisting}
+def hard_threshold(x: ArrayLike, threshold: float) -> FloatArray:
+    """Set to zero every value with ``|x| < threshold``."""
+    values = np.asarray(x, dtype=np.float64)
+    return np.where(np.abs(values) >= threshold, values, 0.0)
+
+
+def soft_threshold(x: ArrayLike, threshold: float) -> FloatArray:
+    """Shrink every value towards zero by ``threshold``."""
+    values = np.asarray(x, dtype=np.float64)
+    return np.asarray(
+        np.sign(values) * np.maximum(np.abs(values) - threshold, 0.0),
+        dtype=np.float64,
+    )
+\end{lstlisting}
+Notebook używa też modułu \kod{filters} z tygodnia 3 (\kod{add\_gaussian\_noise}, \kod{gaussian\_filter}, \kod{median\_filter}, \kod{psnr}) oraz \kod{images} z tygodnia 1 (\kod{load\_test\_image}, \kod{show\_image}). Ich kod jest już gotowy; krótko przypominamy działanie w słowniku na końcu scenariusza. Warto przypomnieć, że \kod{add\_gaussian\_noise} \emph{nie obcina} wyniku do $[0,255]$, więc model $y=f+\sigma z$ jest spełniony dokładnie.
+
+\subsection{Krok 1: nagłówek modułu \kod{denoising.py}}
+Studenci tworzą plik \kod{src/wavelets\_lab/denoising.py}.
+\begin{lstlisting}
+"""Wavelet denoising of signals and images (week 14)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pywt
+from numpy.typing import ArrayLike, NDArray
+
+from wavelets_lab.compression import hard_threshold, soft_threshold
+
+FloatArray = NDArray[np.float64]
+
+#: Median of ``|Z|`` for a standard normal ``Z``, used by the MAD estimator.
+MAD_CONSTANT = 0.6744897501960817
+\end{lstlisting}
+Do omówienia: stała \kod{MAD\_CONSTANT} to $\Phi^{-1}(3/4)$, kwantyl rzędu $3/4$ rozkładu $N(0,1)$; można ją sprawdzić poleceniem \kod{scipy.stats.norm.ppf(0.75)}, ale moduł jej nie liczy, tylko zapisuje jako liczbę. Komentarz \kod{\#:} to konwencja Sphinksa (dokumentacja stałej). Import z \kod{wavelets\_lab.compression} pokazuje, że pakiet kursu rośnie: nowe moduły używają starych.
+
+\subsection{Krok 2: sygnały testowe \kod{doppler} i \kod{heavisine}}
+\begin{lstlisting}
+def doppler(n: int = 1024) -> FloatArray:
+    """Return the Donoho-Johnstone Doppler test signal on ``[0, 1)``."""
+    t = np.arange(n) / n
+    return np.asarray(
+        np.sqrt(t * (1.0 - t)) * np.sin(2.1 * np.pi / (t + 0.05)), dtype=np.float64
+    )
+
+
+def heavisine(n: int = 1024) -> FloatArray:
+    """Return the Donoho-Johnstone HeaviSine test signal on ``[0, 1)``."""
+    t = np.arange(n) / n
+    return np.asarray(
+        4.0 * np.sin(4.0 * np.pi * t) - np.sign(t - 0.3) - np.sign(0.72 - t),
+        dtype=np.float64,
+    )
+\end{lstlisting}
+Do omówienia: siatka \kod{np.arange(n) / n} to punkty $0, 1/n, \dots, (n-1)/n$, czyli przedział $[0,1)$ bez prawego końca; dzięki temu sygnał nadaje się do transformaty okresowej (\kod{periodization}). W \kod{doppler} składnik $+0.05$ w mianowniku chroni przed dzieleniem przez zero w $t=0$. W \kod{heavisine} funkcja \kod{np.sign} daje $-1$, $0$ lub $1$; w $t=0$ wynik to $0 + 1 - 1 = 0$.
+
+\begin{pytanie}
+Ile wynosi \kod{doppler(n)[0]} i dlaczego? (Odpowiedź: $0$, bo obwiednia $\sqrt{t(1-t)}$ znika w $t=0$; NumPy wypisze \kod{-0.}, bo $\sin(2.1\pi/0.05)=\sin(42\pi)$ jest w arytmetyce zmiennoprzecinkowej malutką liczbą ujemną.)
+\end{pytanie}
+
+\subsection{Krok 3: \kod{estimate\_sigma} i \kod{universal\_threshold}}
+\begin{lstlisting}
+def estimate_sigma(detail: ArrayLike) -> float:
+    """Estimate the noise level from the finest detail coefficients."""
+    return float(np.median(np.abs(np.asarray(detail))) / MAD_CONSTANT)
+
+
+def universal_threshold(sigma: float, n: int) -> float:
+    """Return the VisuShrink threshold ``sigma sqrt(2 log n)``."""
+    return float(sigma * np.sqrt(2.0 * np.log(n)))
+\end{lstlisting}
+Do omówienia: \kod{np.log} to logarytm \emph{naturalny}; \kod{float(...)} zamienia skalar NumPy na zwykłą liczbę Pythona (ładniej się wyświetla i pasuje do adnotacji \kod{-> float}). Funkcja \kod{estimate\_sigma} przyjmuje dowolną tablicę (także 2D pasmo obrazu): \kod{np.median} bez argumentu \kod{axis} liczy medianę po wszystkich elementach.
+
+\subsection{Krok 4: notebook, importy i sygnał testowy}
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+import pywt
+
+from wavelets_lab import denoising, filters, images
+\end{lstlisting}
+\begin{lstlisting}
+clean = denoising.doppler(2048)
+noisy = clean + 0.05 * np.random.default_rng(0).standard_normal(clean.size)
+t = np.arange(clean.size) / clean.size
+plt.figure(figsize=(10, 3.5))
+plt.plot(t, noisy, alpha=0.6, label="noisy")
+plt.plot(t, clean, "k", label="clean")
+plt.xlabel("t")
+plt.ylabel("value")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Jeden wykres na osi $t\in[0,1)$: czarna krzywa czystego sygnału Doppler o wartościach w przybliżeniu w $[-0.5,\,0.5]$ (dokładnie od $-0.4975$ do $0.4930$) i półprzezroczysta, poszarpana krzywa sygnału zaszumionego. Przy $t\approx 0$ najszybsze oscylacje mają amplitudę porównywalną z szumem i giną w nim; dalej, gdzie oscylacje są wolne i duże, sygnał jest wyraźnie widoczny pod szumem.
+\end{oczekiwane}
+Do omówienia: \kod{np.random.default\_rng(0)} tworzy generator z ziarnem $0$, więc każdy student dostanie identyczny szum i identyczne liczby w dalszej części. Długość $2048=2^{11}$ jest podzielna przez $2^6$, co wymagamy przy 6 poziomach transformaty.
+
+\subsection{Krok 5: szum w dziedzinie falkowej}
+\begin{lstlisting}
+detail_clean = pywt.wavedec(clean, "db4", mode="periodization", level=6)[-1]
+detail_noisy = pywt.wavedec(noisy, "db4", mode="periodization", level=6)[-1]
+position = np.arange(detail_clean.size) * 2 / clean.size
+plt.figure(figsize=(10, 3.5))
+plt.plot(position, detail_noisy, ".", markersize=3, label="noisy d_1")
+plt.plot(position, detail_clean, label="clean d_1")
+plt.xlabel("position t")
+plt.ylabel("detail coefficient")
+plt.legend()
+plt.show()
+denoising.estimate_sigma(detail_noisy)
+\end{lstlisting}
+Do omówienia: \kod{pywt.wavedec} zwraca listę \kod{[cA6, cD6, cD5, ..., cD1]} o długościach $32, 32, 64, 128, 256, 512, 1024$ (w trybie \kod{periodization} każdy poziom dokładnie połowi długość). Element \kod{[-1]} to najdrobniejsze szczegóły $d_1$, $1024$ liczby. Współczynnik numer $k$ poziomu 1 ,,siedzi'' w okolicy próbki $2k$, stąd oś \kod{position = 2k/2048}.
+\begin{oczekiwane}
+Pomarańczowa krzywa (czyste $d_1$) leży praktycznie na zerze, poza samym początkiem, gdzie szybkie oscylacje dają współczynniki do około $0.028$ (największy przy $t\approx0.004$; dla $t>0.1$ wszystkie są mniejsze od $0.011$). Niebieskie kropki (zaszumione $d_1$) tworzą równomierną chmurę wokół zera o szerokości mniej więcej $\pm0.15$, bez widocznej struktury: to czysty szum. Ostatnia linia komórki wypisuje
+\kod{0.04901317818066566}, czyli $\hat\sigma\approx0.049$, bardzo blisko prawdziwego $\sigma=0.05$.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego chmura kropek ma prawie tę samą szerokość co szum dodany do sygnału, choć to są współczynniki falkowe, a nie próbki? (Odpowiedź: transformata \kod{db4} z \kod{periodization} jest ortonormalna, więc biały szum $N(0,\sigma^2)$ przechodzi na biały szum $N(0,\sigma^2)$. Zakres $\pm3\sigma=\pm0.15$ obejmuje prawie wszystkie kropki.)
+\end{pytanie}
+\begin{pytanie}
+Dlaczego nie liczymy po prostu \kod{np.std(detail\_noisy)}? (Odpowiedź: tu dałoby $0.051$, ale odchylenie standardowe jest wrażliwe na nieliczne duże współczynniki sygnału, np.\ przy krawędziach obrazu; mediana ich nie zauważa.)
+\end{pytanie}
+
+\subsection{Krok 6: próg SURE w module}
+\begin{lstlisting}
+def sure_threshold(detail: ArrayLike, sigma: float) -> float:
+    """Return the soft threshold minimizing Stein's unbiased risk estimate."""
+    values = np.abs(np.ravel(np.asarray(detail, dtype=np.float64)))
+    n = values.size
+    if n == 0 or sigma <= 0:
+        return 0.0
+    scaled = np.sort(values / sigma) ** 2
+    candidates = np.concatenate([[0.0], scaled])
+    cumulative = np.concatenate([[0.0], np.cumsum(scaled)])
+    counts = np.arange(n + 1)
+    risks = n - 2.0 * counts + cumulative + (n - counts) * candidates
+    best = float(np.sqrt(candidates[int(np.argmin(risks))]) * sigma)
+    return min(best, universal_threshold(sigma, n))
+\end{lstlisting}
+Do omówienia, linia po linii, w odniesieniu do wzoru z części teoretycznej:
+\begin{itemize}
+  \item \kod{values}: moduły współczynników jako płaska tablica (\kod{np.ravel}), więc funkcja działa też dla pasm 2D;
+  \item \kod{scaled}: posortowane kwadraty $|y|_{(1)}^2\le\dots\le|y|_{(n)}^2$ po normalizacji przez $\sigma$;
+  \item \kod{candidates}: kwadraty kandydatów na próg, $t_0^2=0,\ t_j^2=|y|_{(j)}^2$; wektor ma długość $n+1$;
+  \item \kod{cumulative[j]} $=\sum_{k\le j}|y|_{(k)}^2$ (z zerem na początku);
+  \item \kod{counts[j]} $=j$: tyle wartości jest $\le t_j$ (dla wartości różnych);
+  \item \kod{risks} to cały wektor $\mathrm{SURE}_0,\dots,\mathrm{SURE}_n$ policzony naraz, bez pętli, w czasie $O(n\log n)$ (koszt sortowania);
+  \item \kod{np.argmin} daje indeks minimum, pierwiastek i mnożenie przez $\sigma$ wracają do skali współczynników;
+  \item ostatnia linia ogranicza próg progiem uniwersalnym dla $n$ współczynników tego poziomu.
+\end{itemize}
+Na tablicy warto sprawdzić wzór dla jednej wartości: $n=1$, $|y|=3$. Kandydat $t=0$: $\mathrm{SURE}=1-0+0+1\cdot 0 = 1$; kandydat $t=3$: $\mathrm{SURE}=1-2+9+0=8$. Wygrywa $t=0$, czyli ,,nie progować'', co jest rozsądne dla jednej dużej wartości.
+
+\subsection{Krok 7: \kod{denoise\_signal}}
+\begin{lstlisting}
+def denoise_signal(
+    x: ArrayLike,
+    wavelet: str = "db4",
+    level: int = 5,
+    method: str = "visu",
+    mode: str = "soft",
+) -> FloatArray:
+    """Remove white Gaussian noise from a signal by thresholding its DWT."""
+    if method not in ("visu", "sure"):
+        raise ValueError("method must be 'visu' or 'sure'")
+    rule = {"hard": hard_threshold, "soft": soft_threshold}.get(mode)
+    if rule is None:
+        raise ValueError("mode must be 'hard' or 'soft'")
+    signal = np.asarray(x, dtype=np.float64)
+    coefficients = pywt.wavedec(signal, wavelet, mode="periodization", level=level)
+    sigma = estimate_sigma(coefficients[-1])
+    cleaned = [coefficients[0]]
+    for detail in coefficients[1:]:
+        if method == "visu":
+            threshold = universal_threshold(sigma, signal.size)
+        else:
+            threshold = sure_threshold(detail, sigma)
+        cleaned.append(rule(detail, threshold))
+    return np.asarray(
+        pywt.waverec(cleaned, wavelet, mode="periodization"), dtype=np.float64
+    )
+\end{lstlisting}
+Do omówienia: słownik \kod{\{"hard": hard\_threshold, "soft": soft\_threshold\}} przechowuje \emph{funkcje} jako wartości; \kod{.get(mode)} zwraca \kod{None} dla nieznanego klucza, co zamieniamy na czytelny \kod{ValueError}. Najpierw sprawdzamy argumenty, a dopiero potem liczymy (zasada ,,fail fast''). Poziom szumu szacujemy \emph{raz}, z \kod{coefficients[-1]}, i używamy go na wszystkich poziomach, bo szum biały ma to samo $\sigma$ wszędzie. W VisuShrink próg zależy od długości całego sygnału (\kod{signal.size}), w SURE od współczynników danego poziomu. Aproksymacja \kod{coefficients[0]} przechodzi bez zmian.
+
+\subsection{Krok 8: notebook, VisuShrink a SURE}
+\begin{lstlisting}
+results = {
+    "noisy": noisy,
+    "VisuShrink": denoising.denoise_signal(noisy, "db4", 6, method="visu"),
+    "SURE": denoising.denoise_signal(noisy, "db4", 6, method="sure"),
+}
+fig, axes = plt.subplots(3, 1, figsize=(10, 9), sharex=True)
+for ax, (title, signal) in zip(axes, results.items(), strict=True):
+    ax.plot(t, clean, "k", alpha=0.3)
+    ax.plot(t, signal)
+    ax.set_xlabel("t")
+    ax.set_ylabel("value")
+    ax.set_title(f"{title}: MSE {np.mean((signal - clean) ** 2):.2e}")
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Trzy panele jeden pod drugim, ze wspólną osią $t$, z tytułami:
+\begin{itemize}
+  \item \kod{noisy: MSE 2.51e-03} (zgodnie z teorią $\approx\sigma^2 = 0.0025$);
+  \item \kod{VisuShrink: MSE 9.53e-04}: krzywa bardzo gładka, ale przy $t<0.1$ najszybsze oscylacje są wygaszone (niebieska linia biegnie prawie po zerze, szara krzywa czysta oscyluje pod nią);
+  \item \kod{SURE: MSE 3.25e-04}: zachowane jest dużo więcej szybkich oscylacji, a w gładkiej części pojawiają się drobne zmarszczki pozostałego szumu. MSE jest około trzy razy mniejsze niż dla VisuShrink i prawie osiem razy mniejsze niż dla danych zaszumionych.
+\end{itemize}
+\end{oczekiwane}
+Warto pokazać na żywo progi (w konsoli, poza notebookiem): $\hat\sigma\sqrt{2\ln 2048}\approx 0.191$ dla VisuShrink, a progi SURE dla poziomów $d_6,\dots,d_1$ (długości $32,\dots,1024$) wynoszą kolejno około $0.040,\ 0.048,\ 0.058,\ 0.056,\ 0.079,\ 0.116$. Są kilka razy mniejsze od progu uniwersalnego (żaden nie dotyka ograniczenia z góry) i rosną w stronę najdrobniejszych poziomów, gdzie jest mniej sygnału, a więcej szumu.
+\begin{pytanie}
+Dlaczego VisuShrink ,,zjada'' szybkie oscylacje Dopplera przy $t\approx0$? (Odpowiedź: ich współczynniki są mniejsze niż próg $0.19$, czyli prawie $4\sigma$; dla progu nie różnią się od szumu. SURE dobiera próg do danych każdego poziomu i na grubszych poziomach ustawia go dużo niżej.)
+\end{pytanie}
+
+\subsection{Krok 9: progowanie twarde a miękkie}
+\begin{lstlisting}
+signals = {"Doppler": clean, "HeaviSine": denoising.heavisine(2048) / 4}
+for name, reference in signals.items():
+    observed = reference + 0.05 * np.random.default_rng(1).standard_normal(
+        reference.size
+    )
+    for method in ("visu", "sure"):
+        for mode in ("hard", "soft"):
+            result = denoising.denoise_signal(
+                observed, "db4", 6, method=method, mode=mode
+            )
+            error = np.mean((result - reference) ** 2)
+            print(f"{name:9s} {method} {mode}: MSE {error:.2e}")
+\end{lstlisting}
+\begin{oczekiwane}
+Osiem linii (ziarno $1$, inny szum niż w poprzednich komórkach):
+\begin{lstlisting}[language={}]
+Doppler   visu hard: MSE 3.46e-04
+Doppler   visu soft: MSE 9.17e-04
+Doppler   sure hard: MSE 9.45e-04
+Doppler   sure soft: MSE 3.17e-04
+HeaviSine visu hard: MSE 2.94e-04
+HeaviSine visu soft: MSE 5.87e-04
+HeaviSine sure hard: MSE 8.12e-04
+HeaviSine sure soft: MSE 2.60e-04
+\end{lstlisting}
+Dla obu sygnałów: przy progu uniwersalnym lepsze jest progowanie \emph{twarde}, przy progu SURE \emph{miękkie}; najlepsza kombinacja to SURE z progowaniem miękkim, ale VisuShrink z twardym jest blisko.
+\end{oczekiwane}
+Do omówienia (wyjaśnienie liczb): próg uniwersalny jest duży, więc progowanie miękkie odejmuje dużo ($\approx 0.19$) od \emph{każdego} zachowanego współczynnika i spłaszcza oscylacje oraz skoki; twarde zostawia je w całości, a dzięki dużemu progowi prawie żaden współczynnik szumu się nie ,,prześlizguje''. Próg SURE jest mały (rzędu $\sigma$), bo wzór SURE optymalizuje błąd \emph{progowania miękkiego}; z takim małym progiem progowanie twarde zostawia w całości wiele współczynników szumu (izolowane piki), więc MSE rośnie. Kombinacja ,,SURE + twarde'' to użycie progu poza przypadkiem, dla którego go wyprowadzono. Format \kod{\{name:9s\}} wyrównuje nazwę do 9 znaków, \kod{\{error:.2e\}} wypisuje liczbę w notacji wykładniczej z 2 cyframi po przecinku.
+
+\subsection{Krok 10: \kod{denoise\_image} w module}
+\begin{lstlisting}
+def denoise_image(
+    image: ArrayLike, wavelet: str = "db4", level: int = 3, mode: str = "soft"
+) -> FloatArray:
+    """Remove white Gaussian noise from an image with VisuShrink."""
+    rule = {"hard": hard_threshold, "soft": soft_threshold}.get(mode)
+    if rule is None:
+        raise ValueError("mode must be 'hard' or 'soft'")
+    array = np.asarray(image, dtype=np.float64)
+    coefficients = pywt.wavedec2(array, wavelet, mode="periodization", level=level)
+    sigma = estimate_sigma(coefficients[-1][2])
+    threshold = universal_threshold(sigma, array.size)
+    cleaned: list[object] = [coefficients[0]]
+    for bands in coefficients[1:]:
+        cleaned.append(tuple(rule(band, threshold) for band in bands))
+    return np.asarray(
+        pywt.waverec2(cleaned, wavelet, mode="periodization"), dtype=np.float64
+    )
+\end{lstlisting}
+Do omówienia: \kod{pywt.wavedec2} (tydzień 12) zwraca listę \kod{[cA3, (cH3, cV3, cD3), (cH2, cV2, cD2), (cH1, cV1, cD1)]}. Element \kod{coefficients[-1][2]} to pasmo diagonalne $cD_1$ najdrobniejszego poziomu. Próg jest jeden dla wszystkich pasm i poziomów, $n$ to liczba pikseli (\kod{array.size}). Wyrażenie \kod{tuple(rule(band, threshold) for band in bands)} buduje nową krotkę trzech sprogowanych pasm, bo \kod{waverec2} oczekuje dokładnie takiej struktury. Adnotacja \kod{list[object]} mówi \kod{mypy}, że lista miesza tablice i krotki.
+
+\subsection{Krok 11: notebook, odszumianie obrazu}
+\begin{lstlisting}
+camera = images.load_test_image("camera")
+noisy_image = filters.add_gaussian_noise(camera, 20.0, rng=1)
+image_results = {
+    "noisy": noisy_image,
+    "Gauss 5x5": filters.gaussian_filter(noisy_image, 5),
+    "median 3x3": filters.median_filter(noisy_image, 3),
+    "wavelet, soft": denoising.denoise_image(noisy_image, "db4", 3, "soft"),
+    "wavelet, hard": denoising.denoise_image(noisy_image, "db4", 3, "hard"),
+}
+detail = (slice(60, 188), slice(200, 328))
+fig, axes = plt.subplots(2, 5, figsize=(24, 10))
+for column, (title, image) in enumerate(image_results.items()):
+    images.show_image(
+        image, f"{title}: {filters.psnr(camera, image):.1f} dB", ax=axes[0, column]
+    )
+    images.show_image(image[detail], f"{title} (detail)", ax=axes[1, column])
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Siatka $2\times5$. Górny wiersz: całe obrazy $512\times512$ z PSNR w tytułach:
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Metoda & PSNR \\
+\midrule
+noisy & 22.1 dB \\
+Gauss 5x5 & 27.4 dB \\
+median 3x3 & 26.9 dB \\
+wavelet, soft & 25.2 dB \\
+wavelet, hard & 26.4 dB \\
+\bottomrule
+\end{tabular}
+\end{center}
+Dolny wiersz: wycinek $128\times128$ (wiersze 60--187, kolumny 200--327) z głową fotografa i aparatem. Filtr Gaussa i mediana zostawiają widoczne ziarno w jasnym tle; wyniki falkowe mają tło prawie idealnie gładkie, ale twarz i włosy są rozmyte, a wzdłuż krawędzi (np.\ aparatu, konturu głowy) widać drobne ,,kwadratowe'' artefakty. Wynik twardy jest ostrzejszy od miękkiego i ma PSNR wyższy o około 1.2 dB.
+\end{oczekiwane}
+Do omówienia: oszacowany poziom szumu to $\hat\sigma\approx 20.83$ (prawdziwy $20$), a próg $\hat\sigma\sqrt{2\ln 262144}\approx 104$. Taki próg zeruje około $99.5\%$ wszystkich współczynników szczegółów: zostają tylko najsilniejsze krawędzie. Tekstura trawy i rysy twarzy mają współczynniki mniejsze niż $5\sigma$ i giną. Wszystkie metody poprawiają PSNR o ok.\ 3--5 dB, ale prosty VisuShrink nie bije filtra Gaussa $5\times5$: próg zaprojektowany tak, by ,,prawie na pewno'' usunąć cały szum, jest dla zdjęcia za duży. Notebook wspomina, że lepsze metody falkowe (progi zależne od poziomu, \emph{cycle spinning}) wygrywają wyraźnie; to dobre rozszerzenie, którego dziś nie implementujemy. Krotka \kod{detail} z dwoma obiektami \kod{slice} to ten sam wycinek, co zapis \kod{image[60:188, 200:328]}, ale zapisany raz w zmiennej i użyty dla wszystkich pięciu obrazów.
+\begin{pytanie}
+Skąd biorą się ,,kwadratowe'' artefakty przy krawędziach w wynikach falkowych? (Odpowiedź: po wyzerowaniu prawie wszystkich szczegółów obraz składa się z kilku zachowanych funkcji bazowych \kod{db4}, przesuniętych na siatce co $2^j$ pikseli; przy krawędzi zostaje tylko część z nich i widać ich kształt. Rozkład nie jest niezmienniczy względem przesunięć.)
+\end{pytanie}
+\begin{pytanie}
+Dlaczego do szacowania $\sigma$ bierzemy $cD_1$, a nie $cH_1$ czy $cV_1$? (Odpowiedź: krawędzie poziome i pionowe, częste na zdjęciach, dają duże współczynniki w $cH$ i $cV$; w paśmie diagonalnym struktury obrazu jest najmniej, więc mediana mierzy prawie sam szum.)
+\end{pytanie}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice \kod{ndarray} i operacje na nich bez pętli (opisane w tygodniu 1). Dziś dodatkowo: generator liczb losowych, sortowanie, sumy skumulowane, mediana.
+  \item[PyWavelets (\kod{import pywt})] Biblioteka dyskretnych i ciągłych transformat falkowych (tygodnie 8--13). Dziś używamy \kod{wavedec}, \kod{waverec}, \kod{wavedec2}, \kod{waverec2}. Falki podajemy nazwą tekstową, np.\ \kod{"db4"}.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy (tydzień 1). Dziś: wykresy liniowe z legendą, wykresy punktowe, siatki paneli ze wspólną osią.
+  \item[\kod{wavelets\_lab}] Pakiet kursu. Notebook importuje moduły \kod{denoising} (dzisiejszy), \kod{filters} (tydzień 3) i \kod{images} (tydzień 1); \kod{denoising} korzysta wewnętrznie z \kod{compression} (tydzień 13).
+\end{description}
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.denoising}}
+\funkcja{MAD\_CONSTANT = 0.6744897501960817}{wavelets\_lab.denoising (stała)}
+Mediana $|Z|$ dla $Z\sim N(0,1)$, tzn.\ kwantyl $\Phi^{-1}(3/4)$. Dzielimy przez nią medianę modułów, aby otrzymać estymator $\sigma$ nieobciążony asymptotycznie dla szumu gaussowskiego. Dla innego rozkładu szumu (np.\ jednostajnego) stała byłaby inna.
+
+\funkcja{doppler(n=1024) -> FloatArray}{wavelets\_lab.denoising}
+Sygnał testowy $\sqrt{t(1-t)}\sin(2.1\pi/(t+0.05))$ na siatce $t=i/n$, $i=0,\dots,n-1$. Parametr \kod{n} (\kod{int}, domyślnie 1024): liczba próbek. Zwraca tablicę \kod{float64} długości \kod{n}. Wartości w $[-0.5,0.5]$; w notebooku \kod{n=2048}. Pułapka: \kod{n} musi być podzielne przez $2^{\text{level}}$, jeśli sygnał ma iść do \kod{denoise\_signal}.
+
+\funkcja{heavisine(n=1024) -> FloatArray}{wavelets\_lab.denoising}
+Sygnał testowy $4\sin(4\pi t)-\operatorname{sgn}(t-0.3)-\operatorname{sgn}(0.72-t)$ na tej samej siatce: sinusoida ze skokiem o $-2$ w $t=0.3$ i o $+2$ w $t=0.72$. Zwraca \kod{float64} długości \kod{n}, wartości w $[-6,4]$. Notebook dzieli wynik przez 4.
+
+\funkcja{estimate\_sigma(detail) -> float}{wavelets\_lab.denoising}
+Estymator MAD poziomu szumu: \kod{median(|detail|) / MAD\_CONSTANT}. Argument: tablica dowolnego kształtu (wektor $d_1$ lub pasmo 2D $cD_1$); mediana liczona po wszystkich elementach. Zwraca liczbę Pythona \kod{float}. Zakłada, że szczegóły to głównie szum o średniej zero; jeżeli w $d_1$ jest dużo sygnału (bardzo krótki sygnał albo bardzo duża tekstura), oszacowanie jest zawyżone. Dla pustej tablicy \kod{np.median} zwraca \kod{nan} z ostrzeżeniem.
+
+\funkcja{universal\_threshold(sigma, n) -> float}{wavelets\_lab.denoising}
+Próg VisuShrink $\sigma\sqrt{2\ln n}$. \kod{sigma}: odchylenie standardowe szumu; \kod{n}: liczba próbek (w \kod{denoise\_signal} długość sygnału, w \kod{denoise\_image} liczba pikseli, w \kod{sure\_threshold} liczba współczynników poziomu). Logarytm naturalny. Dla $n=1$ próg wynosi 0.
+
+\funkcja{sure\_threshold(detail, sigma) -> float}{wavelets\_lab.denoising}
+Próg miękki minimalizujący SURE dla współczynników jednego poziomu. \kod{detail}: współczynniki (dowolny kształt, spłaszczane), \kod{sigma}: poziom szumu. Zwraca próg w skali współczynników (już pomnożony przez $\sigma$), wybrany spośród $0$ i $|d_i|$, ograniczony z góry przez \kod{universal\_threshold(sigma, n)} z $n$ równym liczbie współczynników. Dla pustej tablicy lub \kod{sigma <= 0} zwraca \kod{0.0}. Złożoność $O(n\log n)$. Pułapka: wzór SURE dotyczy progowania \emph{miękkiego}; użycie tego progu z progowaniem twardym nie jest optymalne (krok 9).
+
+\funkcja{denoise\_signal(x, wavelet="db4", level=5, method="visu", mode="soft") -> FloatArray}{wavelets\_lab.denoising}
+Odszumianie sygnału 1D: \kod{wavedec} z \kod{periodization}, $\hat\sigma$ z najdrobniejszego poziomu, progowanie wszystkich poziomów szczegółów, \kod{waverec}. Parametry: \kod{x} sygnał (długość podzielna przez $2^{\text{level}}$, inaczej rekonstrukcja może mieć inną długość); \kod{wavelet} nazwa falki; \kod{level} liczba poziomów (domyślnie 5, notebook używa 6); \kod{method} \kod{"visu"} (jeden próg $\hat\sigma\sqrt{2\ln N}$, $N$ długość sygnału) lub \kod{"sure"} (osobny próg SURE dla każdego poziomu); \kod{mode} \kod{"hard"} lub \kod{"soft"}. Zwraca \kod{float64} tej samej długości. Zgłasza \kod{ValueError} dla nieznanej metody lub reguły. Aproksymacja nie jest progowana.
+
+\funkcja{denoise\_image(image, wavelet="db4", level=3, mode="soft") -> FloatArray}{wavelets\_lab.denoising}
+Odszumianie obrazu VisuShrinkiem: \kod{wavedec2} z \kod{periodization}, $\hat\sigma$ z pasma $cD_1$, jeden próg $\hat\sigma\sqrt{2\ln(\text{liczba pikseli})}$ dla wszystkich pasm wszystkich poziomów, \kod{waverec2}. Parametry jak wyżej, bez \kod{method}. Wynik nie jest obcinany do $[0,255]$ (w notebooku ma wartości od około $-27$ do $276$ dla wersji miękkiej), co nie przeszkadza ani \kod{psnr}, ani \kod{show\_image} (skala stała obcina wyświetlanie). Zgłasza \kod{ValueError} dla nieznanego \kod{mode}.
+
+\subsection{Funkcje z poprzednich tygodni użyte dziś}
+\funkcja{hard\_threshold(x, threshold) -> FloatArray}{wavelets\_lab.compression (tydzień 13)}
+Progowanie twarde: zeruje wartości z $|x|<t$, resztę zostawia bez zmian. Wartość równa progowi zostaje. Zwraca nową tablicę \kod{float64} tego samego kształtu. Daje to samo co \kod{pywt.threshold(x, t, "hard")}.
+
+\funkcja{soft\_threshold(x, threshold) -> FloatArray}{wavelets\_lab.compression (tydzień 13)}
+Progowanie miękkie $\operatorname{sgn}(x)\max(|x|-t,0)$. Ciągłe w $x$; duże wartości są zmniejszane o $t$. To samo co \kod{pywt.threshold(x, t, "soft")}.
+
+\funkcja{add\_gaussian\_noise(image, sigma, rng=None) -> FloatArray}{wavelets\_lab.filters (tydzień 3)}
+Dodaje do każdego piksela niezależną liczbę $N(0,\sigma^2)$. \kod{rng} to ziarno (\kod{int}), gotowy generator albo \kod{None} (losowo przy każdym wywołaniu). Wynik \emph{nie} jest obcinany do $[0,255]$: w notebooku zaszumiony \kod{camera} ma wartości od około $-69$ do $329$. Dzięki temu model $y=f+\sigma z$ jest dokładny.
+
+\funkcja{gaussian\_filter(image, size=3) -> FloatArray}{wavelets\_lab.filters (tydzień 3)}
+Splot z maską Gaussa z notatek: \kod{size=3} to $\frac1{16}[1,2,1;2,4,2;1,2,1]$, \kod{size=5} to maska $5\times5$ o sumie wag 159 (stała \kod{GAUSS\_5X5}). Inne rozmiary: \kod{ValueError}. Wewnętrznie woła \kod{convolve2d}.
+
+\funkcja{convolve2d(image, kernel) -> FloatArray}{wavelets\_lab.filters (tydzień 3, wewnętrznie)}
+Splot 2D z odbiciem lustrzanym na brzegach (\kod{np.pad(..., mode="symmetric")}); okna z \kod{sliding\_window\_view}, suma ważona przez \kod{np.einsum("ijkl,kl->ij", ...)} z maską odwróconą w obu kierunkach. Wynik ma kształt wejścia.
+
+\funkcja{median\_filter(image, size=3) -> FloatArray}{wavelets\_lab.filters (tydzień 3)}
+Każdy piksel zastępuje medianą okna \kod{size}$\times$\kod{size} (z odbiciem na brzegach). Rozmiar musi być dodatni i nieparzysty. Dobrze usuwa szum impulsowy; na szumie gaussowskim działa nieco słabiej niż filtr Gaussa (w notebooku 26.9 dB wobec 27.4 dB).
+
+\funkcja{psnr(reference, image, peak=255.0) -> float}{wavelets\_lab.filters (tydzień 3)}
+$10\log_{10}(\text{peak}^2/\mathrm{MSE})$ w dB, \kod{inf} dla identycznych obrazów. Pierwszy argument to obraz wzorcowy (czysty). MSE liczy funkcja pomocnicza \kod{mse(reference, image)}, czyli \kod{float(np.mean((reference - image)**2))}.
+
+\funkcja{load\_test\_image(name="camera") -> FloatArray}{wavelets\_lab.images (tydzień 1)}
+Wczytuje obraz testowy z \kod{skimage.data} i przez \kod{to\_float} zamienia na \kod{float64} w skali $[0,255]$. \kod{"camera"} to obraz $512\times512$ w szarościach; wymiary są podzielne przez $2^3$, więc pasują do \kod{level=3}.
+
+\funkcja{show\_image(image, title=None, ax=None, scaled=False, xlabel="column [pixel]", ylabel="row [pixel]") -> Axes}{wavelets\_lab.images (tydzień 1)}
+Wyświetla obraz na podanym panelu \kod{ax} w szarej mapie 256 poziomów, domyślnie w skali stałej $[0,255]$ (wartości spoza zakresu są wyświetlane jako czerń lub biel, same dane się nie zmieniają). Podpisuje osie. Zwraca \kod{Axes}.
+
+\subsection{PyWavelets}
+\funkcja{pywt.wavedec(data, wavelet, mode="symmetric", level=None)}{pywt}
+Wielopoziomowa dyskretna transformata falkowa 1D (algorytm Mallata, tydzień 10). \kod{data}: sygnał; \kod{wavelet}: nazwa (\kod{"db4"}) lub obiekt \kod{pywt.Wavelet}; \kod{mode}: sposób przedłużenia sygnału poza brzegi; \kod{level}: liczba poziomów (domyślnie maksymalna sensowna, dla \kod{db4} i 2048 próbek to 8). Zwraca listę \kod{[cA\_n, cD\_n, ..., cD\_1]}: najpierw aproksymacja najgrubszego poziomu, potem szczegóły od najgrubszych do najdrobniejszych; \kod{[-1]} to zawsze $d_1$. Pułapka: domyślny tryb \kod{"symmetric"} daje dłuższe tablice i transformatę nieortogonalną; dlatego wszędzie podajemy \kod{mode="periodization"}.
+
+\funkcja{mode="periodization"}{pywt, tryb brzegowy}
+Sygnał traktowany jako okresowy; każdy poziom ma dokładnie połowę długości poprzedniego, łączna liczba współczynników równa się liczbie próbek, a dla falki ortogonalnej transformata jest ortonormalna (zachowuje sumę kwadratów; sprawdzone numerycznie z dokładnością do $10^{-12}$). Wymaga długości podzielnej przez $2^{\text{level}}$, aby rekonstrukcja miała tę samą długość.
+
+\funkcja{pywt.waverec(coeffs, wavelet, mode="symmetric")}{pywt}
+Odwrotność \kod{wavedec}: z listy \kod{[cA\_n, cD\_n, ..., cD\_1]} odtwarza sygnał. Tryb i falka muszą być takie same jak przy rozkładzie. Lista może zawierać zmienione (sprogowane) tablice, byle o tych samych długościach.
+
+\funkcja{pywt.wavedec2(data, wavelet, mode="symmetric", level=None)}{pywt}
+Wielopoziomowa transformata 2D (tydzień 12). Zwraca \kod{[cA\_n, (cH\_n, cV\_n, cD\_n), ..., (cH\_1, cV\_1, cD\_1)]}: aproksymację i krotki trzech pasm szczegółów (poziome, pionowe, diagonalne). Dla \kod{camera}, \kod{db4}, \kod{periodization}, \kod{level=3}: $cA_3$ ma kształt $64\times64$, pasma poziomów 3, 2, 1 mają kształty $64\times64$, $128\times128$, $256\times256$.
+
+\funkcja{pywt.waverec2(coeffs, wavelet, mode="symmetric")}{pywt}
+Odwrotność \kod{wavedec2}; oczekuje tej samej struktury listy z krotkami trzech tablic.
+
+\funkcja{falka "db4"}{pywt.Wavelet("db4")}
+Falka Daubechies z 4 momentami zerowymi (tydzień 11): filtry długości 8 (\kod{dec\_len = 8}), falka ortogonalna (\kod{orthogonal = True}). Podawana w notebooku tylko nazwą; PyWavelets sam tworzy obiekt \kod{pywt.Wavelet}.
+
+\subsection{NumPy}
+\funkcja{np.random.default\_rng(seed=None)}{numpy.random}
+Tworzy generator liczb pseudolosowych (obiekt \kod{numpy.random.Generator}). Ta sama liczba całkowita \kod{seed} daje zawsze ten sam ciąg liczb; \kod{None} bierze ziarno z systemu. Przekazanie istniejącego generatora zwraca go bez zmian (z tego korzysta \kod{add\_gaussian\_noise}).
+
+\funkcja{Generator.standard\_normal(size)}{numpy.random.Generator}
+Losuje liczby z rozkładu $N(0,1)$; \kod{size} to liczba lub krotka (kształt). Szum o odchyleniu $\sigma$ to \kod{sigma * standard\_normal(n)}.
+
+\funkcja{np.arange(n)}{NumPy}
+Tablica $0,1,\dots,n-1$ (liczby całkowite). Po podzieleniu przez \kod{n} daje siatkę na $[0,1)$.
+
+\funkcja{np.sqrt, np.sin, np.sign, np.log, np.log10, np.pi}{NumPy}
+Funkcje elementarne liczone element po elemencie: pierwiastek, sinus (argument w radianach), znak ($-1,0,1$), logarytm naturalny, logarytm dziesiętny; \kod{np.pi} to $\pi$.
+
+\funkcja{np.abs(x), np.maximum(a, b), np.where(cond, a, b)}{NumPy}
+Moduł; maksimum dwóch tablic element po elemencie (\kod{np.maximum(v, 0.0)} to część dodatnia; nie mylić z \kod{np.max}, które daje jedną liczbę); wybór element po elemencie: tam, gdzie \kod{cond} prawdziwe, bierze \kod{a}, w przeciwnym razie \kod{b}.
+
+\funkcja{np.median(a, axis=None)}{NumPy}
+Mediana: środkowa wartość po posortowaniu (dla parzystej liczby elementów średnia dwóch środkowych). Bez \kod{axis} liczona po wszystkich elementach; z \kod{axis=(2, 3)} po dwóch ostatnich osiach (tak działa \kod{median\_filter}).
+
+\funkcja{np.ravel(a), np.sort(a), np.cumsum(a), np.concatenate([a, b])}{NumPy}
+\kod{ravel} spłaszcza tablicę do 1D (bez kopiowania, jeśli to możliwe); \kod{sort} zwraca posortowaną rosnąco kopię; \kod{cumsum} daje sumy skumulowane (element $j$ to $a_0+\dots+a_j$, ta sama długość co \kod{a}); \kod{concatenate} łączy tablice jedna za drugą. W \kod{sure\_threshold} doklejamy zero na początek: \kod{np.concatenate([[0.0], scaled])}, przez co wektory \kod{candidates} i \kod{cumulative} mają długość $n+1$.
+
+\funkcja{np.argmin(a)}{NumPy}
+Indeks najmniejszego elementu (pierwszego, jeśli jest kilka równych). Zwraca liczbę całkowitą NumPy, dlatego w kodzie jest \kod{int(...)}.
+
+\funkcja{np.mean(a)}{NumPy}
+Średnia arytmetyczna wszystkich elementów; \kod{np.mean((signal - clean) ** 2)} to MSE.
+
+\funkcja{np.asarray(a, dtype=None)}{NumPy}
+Zamienia argument na \kod{ndarray} (opisane w tygodniu 1). Na końcu funkcji modułu gwarantuje typ \kod{float64} wyniku.
+
+\funkcja{a.size, a.shape, a[-1], a[1:]}{atrybuty i indeksowanie}
+Liczba elementów, kształt; dla list: ostatni element, wszystkie poza pierwszym. W notebooku \kod{clean.size} to 2048, \kod{noisy\_image.size} to 262144.
+
+\funkcja{slice(start, stop)}{wbudowana (Python)}
+Obiekt wycinka; \kod{image[(slice(60, 188), slice(200, 328))]} to to samo co \kod{image[60:188, 200:328]}. Koniec \kod{stop} nie jest wliczany.
+
+\subsection{Matplotlib}
+\funkcja{plt.plot(x, y, fmt, alpha=..., label=..., markersize=...)}{matplotlib.pyplot}
+Wykres liniowy. Opcjonalny napis formatu \kod{fmt}: \kod{"k"} czarna linia, \kod{"."} same kropki bez linii. \kod{alpha} w $[0,1]$ to nieprzezroczystość (0.3 to blado, pomocne dla krzywej odniesienia), \kod{label} to opis w legendzie, \kod{markersize} rozmiar kropek w punktach.
+
+\funkcja{plt.figure(figsize=(10, 3.5)), plt.legend()}{matplotlib.pyplot}
+Nowa figura o rozmiarze w calach; legenda z etykiet \kod{label} podanych w \kod{plot}.
+
+\funkcja{plt.subplots(nrows, ncols, figsize=..., sharex=False)}{matplotlib.pyplot}
+Figura z siatką paneli. \kod{sharex=True} daje wszystkim panelom wspólną oś poziomą (powiększanie jednego powiększa wszystkie). Dla siatki $2\times5$ \kod{axes} jest tablicą 2D: \kod{axes[0, column]} to górny wiersz, \kod{axes[1, column]} dolny. Dla $3\times1$ \kod{axes} to tablica 1D trzech paneli.
+
+\funkcja{ax.plot, ax.set\_xlabel, ax.set\_ylabel, ax.set\_title}{matplotlib.axes.Axes}
+Odpowiedniki funkcji \kod{plt} dla konkretnego panelu.
+
+\funkcja{plt.xlabel, plt.ylabel, plt.tight\_layout(), plt.show()}{matplotlib.pyplot}
+Podpisy osi bieżącego panelu, poprawa odstępów, wyświetlenie figury (tydzień 1).
+
+\subsection{Elementy języka Python}
+\funkcja{dict.items(), dict.get(key)}{wbudowane}
+\kod{items()} daje pary \kod{(klucz, wartość)} w kolejności wstawiania (gwarantowanej od Pythona 3.7), dlatego panele są w kolejności słownika. \kod{get(key)} zwraca wartość albo \kod{None}, gdy klucza nie ma (bez wyjątku \kod{KeyError}).
+
+\funkcja{zip(a, b, strict=True)}{wbudowana}
+Łączy dwie sekwencje w pary. \kod{strict=True} (Python 3.10+) zgłasza \kod{ValueError}, gdy mają różne długości, zamiast po cichu obciąć dłuższą: chroni przed sytuacją, w której jest więcej wyników niż paneli.
+
+\funkcja{enumerate(sekwencja)}{wbudowana}
+Pary \kod{(indeks, element)}; tu indeks to numer kolumny siatki.
+
+\funkcja{f-string ze specyfikacją formatu}{Python}
+\kod{\{x:.2e\}} notacja wykładnicza z 2 cyframi po przecinku (\kod{9.53e-04}); \kod{\{x:.1f\}} stałoprzecinkowo z 1 cyfrą (\kod{25.2}); \kod{\{s:9s\}} napis dopełniony spacjami do 9 znaków.
+
+\funkcja{tuple(wyrażenie for element in sekwencja)}{Python}
+Wyrażenie generatorowe zamienione na krotkę; w \kod{denoise\_image} buduje krotkę trzech sprogowanych pasm.
+
+\funkcja{float(x), int(x), min(a, b)}{wbudowane}
+Konwersja skalara NumPy na liczbę Pythona; minimum dwóch liczb (ograniczenie progu SURE progiem uniwersalnym).
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Progowanie także aproksymacji \kod{coefficients[0]}: obraz lub sygnał traci średnią jasność i niskie częstotliwości.
+  \item Brak \kod{mode="periodization"} w \kod{wavedec}/\kod{waverec}: transformata nie jest ortonormalna, długości tablic są inne niż $n/2^j$, a teoria ,,szum zostaje białym szumem z tym samym $\sigma$'' przestaje być dokładna.
+  \item Szacowanie $\sigma$ z \kod{coefficients[1]} (najgrubszych szczegółów) zamiast z \kod{coefficients[-1]}: tam jest dużo sygnału, więc $\hat\sigma$ wychodzi za duże.
+  \item W \kod{denoise\_image} wzięcie \kod{coefficients[-1]} (krotki) zamiast \kod{coefficients[-1][2]}: \kod{np.abs} krotki trzech tablic da tablicę 3D i medianę po wszystkich trzech pasmach, z krawędziami w $cH$ i $cV$.
+  \item Użycie \kod{np.log10} lub \kod{np.log2} w progu uniwersalnym zamiast logarytmu naturalnego \kod{np.log}.
+  \item W VisuShrink podanie liczby współczynników danego poziomu zamiast długości całego sygnału (to inny, mniejszy próg).
+  \item W \kod{sure\_threshold} zapomnienie o normalizacji przez $\sigma$ albo o pomnożeniu wyniku z powrotem przez $\sigma$; zapomnienie o zerze na początku \kod{candidates} i \kod{cumulative} (przesunięcie o jeden indeks).
+  \item Mylenie \kod{np.maximum} (element po elemencie) z \kod{np.max} (jedna liczba) w progowaniu miękkim.
+  \item Porównywanie MSE dla różnych realizacji szumu (inne ziarno): różnice między metodami mogą być mniejsze niż różnice między realizacjami.
+  \item Odwrócona kolejność argumentów w \kod{psnr}: wynik liczbowo ten sam (MSE jest symetryczny), ale semantycznie pierwszym argumentem jest obraz wzorcowy.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Dlaczego po ortonormalnej transformacie falkowej szum biały $N(0,\sigma^2)$ pozostaje białym szumem $N(0,\sigma^2)$? (Odp.: $Wz$ jest gaussowski, o kowariancji $WW^T=I$.)
+  \item Ile wynosi próg uniwersalny dla sygnału o długości 2048 i $\hat\sigma=0.049$? (Odp.: $0.049\cdot\sqrt{2\ln2048}\approx0.049\cdot3.905\approx0.19$.)
+  \item Skąd liczba $0.6745$ w estymatorze MAD? (Odp.: to mediana $|Z|$ dla $Z\sim N(0,1)$, czyli $\Phi^{-1}(3/4)$.)
+  \item Dlaczego minimum SURE wystarczy szukać wśród $t\in\{0,|y_1|,\dots,|y_n|\}$? (Odp.: między kolejnymi $|y|_{(j)}$ liczba elementów $\le t$ jest stała, a suma $\min(|y_i|,t)^2$ rośnie z $t$.)
+  \item Dlaczego przy progu uniwersalnym progowanie twarde dało mniejszy MSE niż miękkie, a przy SURE odwrotnie? (Odp.: duży próg $+$ miękkie zabiera dużo amplitudy prawdziwym współczynnikom; mały próg SURE $+$ twarde zostawia w całości wiele współczynników szumu, a SURE optymalizuje właśnie regułę miękką.)
+  \item Dlaczego VisuShrink na obrazie \kod{camera} daje niższy PSNR niż filtr Gaussa $5\times5$? (Odp.: próg $\approx104\approx5\sigma$ zeruje około $99.5\%$ szczegółów, w tym teksturę trawy i rysy twarzy; błąd ,,usuniętego sygnału'' przeważa.)
+  \item Zadanie: powtórz komórkę z obrazem dla \kod{level} równego 1, 2 i 4 i porównaj PSNR. Który poziom jest najlepszy i dlaczego?
+  \item Zadanie: w komórce z sygnałem Doppler zmień poziom szumu na $0.1$ i $0.02$. Jak zmienia się wynik \kod{estimate\_sigma} i stosunek MSE VisuShrink do SURE?
+  \item Zadanie: policz \kod{np.std(detail\_noisy)} i porównaj z \kod{estimate\_sigma(detail\_noisy)}. Następnie dodaj do \kod{detail\_noisy} kilka dużych wartości (np.\ 20 razy wartość $1.0$) i porównaj ponownie: który estymator jest odporny?
+\end{enumerate}
+
+\end{document}

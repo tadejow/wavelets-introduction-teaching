@@ -1,0 +1,570 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{7}{Splot, próbkowanie i aliasing}{wavelets\_lab.sampling}{notebooks/07\_sampling.ipynb}
+
+\begin{document}
+\setlength{\emergencystretch}{3em}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item zna definicję splotu liniowego dwóch skończonych sygnałów, wie, że wynik ma długość $N+M-1$, i rozumie filtrowanie jako splot (średnia ruchoma);
+  \item odróżnia splot liniowy od splotu cyklicznego i potrafi sprawdzić numerycznie twierdzenie o splocie $\mathrm{DFT}(x\circledast h)=\mathrm{DFT}(x)\cdot\mathrm{DFT}(h)$;
+  \item próbkuje funkcję czasu z zadaną częstotliwością próbkowania i rozumie pojęcia: okres próbkowania $T$, częstotliwość Nyquista $f_s/2$, częstość Nyquista $2f_{\max}$;
+  \item zna twierdzenie Shannona o próbkowaniu i wzór interpolacyjny z funkcją $\operatorname{sinc}$, wie, skąd biorą się błędy na końcach przedziału;
+  \item rozumie aliasing: liczy częstotliwość pozorną sinusoidy próbkowanej zbyt wolno i interpretuje wykres ,,składania'' częstotliwości;
+  \item kwantyzuje sygnał równomiernie na $2^b$ poziomach, liczy SQNR i wyprowadza regułę ,,około 6 dB na bit'';
+  \item pisze moduł \kod{wavelets\_lab.sampling}, czyli funkcje \kod{convolve}, \kod{circular\_convolve}, \kod{sample}, \kod{sinc\_interpolate}, \kod{aliased\_frequency}, \kod{quantize}, \kod{sqnr}.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--15 min & Teoria i kod: splot liniowy, \kod{convolve}; notebook: średnia ruchoma 9 próbek, porównanie z \kod{np.convolve}. \\
+15--30 min & Teoria i kod: splot cykliczny, \kod{np.roll}, twierdzenie o splocie, \kod{circular\_convolve}; notebook: test przez FFT. \\
+30--55 min & Teoria: próbkowanie, twierdzenie Shannona, funkcja sinc; kod: \kod{sample}, \kod{sinc\_interpolate}; notebook: rekonstrukcja i wykres błędu. \\
+55--70 min & Teoria i kod: aliasing, \kod{aliased\_frequency}; notebook: 9 Hz próbkowane z 10 Hz, wykres składania częstotliwości. \\
+70--87 min & Teoria i kod: kwantyzacja, \kod{quantize}, \kod{sqnr}; notebook: schodki 3-bitowe i SQNR dla 1--12 bitów. \\
+87--90 min & Podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Splot liniowy i filtrowanie}
+Niech $x=(x[0],\dots,x[N-1])$ będzie sygnałem, a $h=(h[0],\dots,h[M-1])$ filtrem (poza tymi indeksami oba są równe zero). Splot liniowy to
+\[
+  y[n] = (x*h)[n] = \sum_{k=0}^{M-1} h[k]\,x[n-k],\qquad n=0,1,\dots,N+M-2 .
+\]
+Wynik ma $N+M-1$ próbek: pierwsza ($n=0$) to $h[0]x[0]$, ostatnia ($n=N+M-2$) to $h[M-1]x[N-1]$. Splot jest przemienny, łączny i liniowy.
+
+Równoważny zapis, z którego korzysta nasza implementacja: każdy współczynnik $h[k]$ dokłada do wyniku \emph{cały sygnał przesunięty o $k$} i pomnożony przez $h[k]$:
+\[
+  y = \sum_{k=0}^{M-1} h[k]\cdot(\text{$x$ przesunięty o $k$ miejsc w prawo}).
+\]
+Pętla idzie więc po $M$ współczynnikach filtra, a nie po $N$ próbkach sygnału.
+
+\textbf{Średnia ruchoma.} Dla $h=\frac19(1,1,\dots,1)$ (9 współczynników) mamy $y[n]=\frac19\sum_{k=0}^{8}x[n-k]$: średnia z ostatnich 9 próbek. Taki filtr wygładza: jeżeli szum ma niezależne próbki o odchyleniu $\sigma$, to po uśrednieniu 9 próbek odchylenie spada do $\sigma/\sqrt9=\sigma/3$. W notebooku szum ma $\sigma=0{,}3$, a w jego realizacji odchylenie po filtrowaniu spada z około $0{,}29$ do około $0{,}11$. Wolna sinusoida o okresie 50 próbek prawie się nie zmienia (jej amplituda maleje tylko do około $0{,}95$). Wartość $y[n]$ to średnia z próbek $n-8,\dots,n$, której ,,środek'' leży w $n-4$; dlatego wynik jest opóźniony o $(M-1)/2=4$ próbki i w notebooku rysuje się go względem indeksu przesuniętego o $-4$.
+
+\subsection{Splot cykliczny i twierdzenie o splocie}
+Gdy oba sygnały mają długość $N$ i traktujemy je jako okresowe (indeksy modulo $N$), dostajemy splot cykliczny
+\[
+  (x\circledast h)[n] = \sum_{k=0}^{N-1} h[k]\,x[(n-k)\bmod N] .
+\]
+Przesunięcie cykliczne o $k$ to \kod{np.roll(x, k)}: element z końca ,,wchodzi'' na początek. Przykład: $x=(1,2,3,4)$, $h=(0,1,0,0)$ daje $(4,1,2,3)$, czyli $x$ przesunięty cyklicznie o 1.
+
+\textbf{Twierdzenie o splocie.} Dla DFT w konwencji z tygodnia 5, $X[k]=\sum_n x[n]e^{-2\pi ikn/N}$,
+\[
+  \mathrm{DFT}(x\circledast h)[k] = X[k]\cdot H[k] .
+\]
+Dowód w jednej linii: podstawiamy $m=n-j$ (modulo $N$),
+\[
+  \sum_n\sum_j h[j]x[n-j]e^{-2\pi ikn/N}
+  = \sum_j h[j]e^{-2\pi ikj/N}\sum_m x[m]e^{-2\pi ikm/N} = H[k]X[k],
+\]
+gdzie korzystamy z tego, że $e^{-2\pi ik(\cdot)/N}$ ma okres $N$. Splot w czasie to mnożenie w częstotliwości. Ponieważ FFT kosztuje $O(N\log N)$, splot cykliczny przez FFT kosztuje $O(N\log N)$ zamiast $O(N^2)$.
+
+\subsection{Próbkowanie}
+Sygnał ciągły $f(t)$ ($t$ w sekundach) próbkujemy w chwilach $t_n=nT$, gdzie $T$ to okres próbkowania, a $f_s=1/T$ to częstotliwość próbkowania (liczba próbek na sekundę, w hercach). Na przedziale $[0,D)$ dostajemy $\lfloor D f_s\rfloor$ próbek. W notebooku: $f_s=10$ Hz, $D=10$ s, czyli 100 próbek w chwilach $0;\ 0{,}1;\ \dots;\ 9{,}9$.
+
+Sygnał jest \emph{pasmowo ograniczony} do $f_{\max}$, jeżeli jest sumą (lub całką) sinusoid o częstotliwościach nie większych niż $f_{\max}$. Sygnał z notebooka
+\[
+  f(t)=\sin(2\pi\cdot1{,}3\,t)+0{,}5\cos(2\pi\cdot3{,}1\,t)
+\]
+ma dwie składowe, $1{,}3$ Hz i $3{,}1$ Hz, więc $f_{\max}=3{,}1$ Hz.
+
+\subsection{Twierdzenie Shannona i funkcja sinc}
+\textbf{Twierdzenie (Whittaker--Kotielnikow--Shannon).} Jeżeli $f$ jest pasmowo ograniczony do $f_{\max}$ i $f_s>2f_{\max}$, to $f$ jest jednoznacznie wyznaczony przez swoje próbki i
+\[
+  f(t) = \sum_{n=-\infty}^{\infty} f(nT)\,\operatorname{sinc}\!\left(\frac{t-nT}{T}\right),
+  \qquad \operatorname{sinc}(u)=\frac{\sin(\pi u)}{\pi u},\ \operatorname{sinc}(0)=1 .
+\]
+Liczba $2f_{\max}$ to \emph{częstość Nyquista} (minimalna wymagana częstotliwość próbkowania), a $f_s/2$ to \emph{częstotliwość Nyquista} (największa częstotliwość, którą dane próbkowanie odtwarza). W notebooku $2\cdot3{,}1=6{,}2$ Hz $<10$ Hz, więc warunek jest spełniony; częstotliwość Nyquista to 5 Hz.
+
+Własności funkcji $\operatorname{sinc}$, które warto pokazać na tablicy:
+\begin{itemize}
+  \item $\operatorname{sinc}(0)=1$ i $\operatorname{sinc}(n)=0$ dla całkowitych $n\neq0$. Dlatego w węźle $t=mT$ z całej sumy zostaje tylko składnik $f(mT)$: wzór \emph{interpoluje} próbki (sprawdzone: w węzłach błąd około $2\cdot10^{-14}$).
+  \item $\operatorname{sinc}$ maleje wolno, jak $1/(\pi|u|)$. Obcięcie szeregu do skończenie wielu próbek ($n=0,\dots,99$) psuje więc wynik w pobliżu końców przedziału, gdzie brakuje sąsiadów z jednej strony.
+\end{itemize}
+
+\textbf{Błąd obcięcia w notebooku (sprawdzony numerycznie).} W środku przedziału, na $[2,8]$ s, błąd jest mniejszy niż $10^{-3}$. Na $[0,1]$ s dochodzi do około $0{,}06$, a na $[9;9{,}9]$ s do około $0{,}05$. W samym punkcie $t=10$ s błąd wynosi $-0{,}5$: chwila $10$~s to $100T$, a próbki $n=100$ już nie ma. Wszystkie pozostałe składniki mają $\operatorname{sinc}(100-n)=0$, więc rekonstrukcja daje tam dokładnie $0$, podczas gdy $f(10)=\sin(26\pi)+0{,}5\cos(62\pi)=0{,}5$. To nie wada twierdzenia, tylko skutek tego, że $t=10$ leży już poza ostatnią próbką ($9{,}9$~s).
+
+\subsection{Aliasing}
+Weźmy $\cos(2\pi f t)$ i próbkujmy z częstotliwością $f_s$. Dla każdego całkowitego $k$
+\[
+  \cos\!\big(2\pi (f-kf_s)\,nT\big) = \cos\!\big(2\pi f nT - 2\pi kn\big)=\cos(2\pi f nT),
+\]
+bo $f_sT=1$, a cosinus ma okres $2\pi$. Ponadto $\cos$ jest parzysty, więc częstotliwości $f$ i $-f$ dają te same próbki. Próbki nie odróżniają więc częstotliwości $|f-kf_s|$ dla żadnego $k$. Spośród nich ,,widzimy'' tę z przedziału $[0,f_s/2]$:
+\[
+  f_{\text{pozorna}} = \min(r,\ f_s-r),\qquad r = |f| \bmod f_s .
+\]
+W notebooku $f=9$ Hz, $f_s=10$ Hz: $r=9$, $f_{\text{pozorna}}=\min(9,1)=1$ Hz. Próbki 9-hercowego cosinusa leżą dokładnie na cosinusie 1-hercowym (sprawdzone: różnica w 20 próbkach około $10^{-14}$). Wykres $f\mapsto f_{\text{pozorna}}$ to zygzak (,,składanie'', \emph{folding}): rośnie od 0 do 5 Hz, maleje do 0 przy 10 Hz, znów rośnie do 5 Hz przy 15 Hz itd. Częstotliwości powyżej Nyquista ,,odbijają się'' od $f_s/2$ jak od lustra.
+
+Dla sinusa zamiast cosinusa częstotliwość pozorna jest ta sama, ale może zmienić się znak (np. $\sin(2\pi\cdot9\,nT)=-\sin(2\pi\cdot1\,nT)$); funkcja \kod{aliased\_frequency} mówi tylko o częstotliwości.
+
+\subsection{Kwantyzacja i reguła 6 dB na bit}
+Przetwornik analogowo-cyfrowy zapisuje każdą próbkę na $b$ bitach, czyli wybiera jeden z $L=2^b$ poziomów. Kwantyzacja równomierna na przedziale $[a,c]$ dzieli go na $L$ komórek szerokości $\Delta=(c-a)/L$ i zastępuje wartość środkiem jej komórki:
+\[
+  j = \Big\lfloor \frac{x-a}{\Delta}\Big\rfloor \ \text{(obcięte do $0,\dots,L-1$)},\qquad
+  Q(x) = a + \big(j+\tfrac12\big)\Delta .
+\]
+Dla $[-1,1]$ i $b=3$: $\Delta=0{,}25$, poziomy $\pm0{,}125,\ \pm0{,}375,\ \pm0{,}625,\ \pm0{,}875$. Błąd $|x-Q(x)|$ nie przekracza $\Delta/2$ (tu $0{,}125$), o ile $x$ leży w przedziale. Zero nie jest poziomem: kwantyzator ,,środkowy'' nie ma poziomu 0.
+
+\textbf{SQNR} (\emph{signal-to-quantization-noise ratio}) to stosunek mocy sygnału do mocy błędu w decybelach:
+\[
+  \mathrm{SQNR} = 10\log_{10}\frac{\frac1N\sum x[n]^2}{\frac1N\sum (x[n]-Q(x[n]))^2}\ \text{dB}.
+\]
+\textbf{Wyprowadzenie reguły.} Jeżeli błąd jest ,,równomiernie rozłożony'' na $[-\Delta/2,\Delta/2]$, to jego moc to $\frac1\Delta\int_{-\Delta/2}^{\Delta/2}e^2\,de=\Delta^2/12$. Sinusoida o pełnej amplitudzie 1 ma moc $1/2$, a $\Delta=2/2^b$. Zatem
+\[
+  \mathrm{SQNR}=10\log_{10}\frac{1/2}{4/(12\cdot4^b)} = 10\log_{10}\big(1{,}5\cdot4^{b}\big)
+  = 1{,}76 + 6{,}02\,b\ \text{dB}.
+\]
+Każdy dodatkowy bit połowi $\Delta$, czyli dzieli moc błędu przez 4, co daje $10\log_{10}4\approx6{,}02$ dB. Dla małej liczby bitów założenie o równomiernym błędzie jest słabe, stąd odchylenie od reguły: zmierzone SQNR dla 1 bitu to około $6{,}4$ dB (reguła: $7{,}8$), dla 12 bitów około $73{,}95$ dB (reguła: $74{,}0$).
+
+\begin{zycie}[: średnia z ostatnich 7 dni]
+Wykresy dziennych zachorowań, sprzedaży albo ruchu na stronie często pokazują ,,średnią z ostatnich 7 dni''. To dokładnie splot z filtrem $h=\frac17(1,\dots,1)$, jak średnia z 9 próbek w notebooku. Krzywa jest gładsza, bo losowe wahania z dnia na dzień się uśredniają, i opóźniona o 3 dni względem środka okna, tak jak wynik w notebooku jest opóźniony o 4 próbki.
+\end{zycie}
+
+\begin{zycie}[: koła dyliżansu w westernie]
+Kamera filmowa robi 24 zdjęcia na sekundę, czyli próbkuje obraz z $f_s=24$ Hz. Jeżeli szprycha koła wraca w to samo położenie prawie 24 razy na sekundę, to na filmie wydaje się, że koło obraca się bardzo wolno, a nawet do tyłu. To ten sam efekt co w notebooku: 9 Hz próbkowane z 10 Hz wygląda jak 1 Hz. Zmiana znaku przy sinusie odpowiada właśnie pozornemu obrotowi w przeciwną stronę.
+\end{zycie}
+
+\begin{zycie}[: płyta CD i filtr przed przetwornikiem]
+Dźwięk na płycie CD jest próbkowany z częstotliwością 44{,}1 kHz i kwantowany na 16 bitach. Częstotliwość Nyquista to 22{,}05 kHz, nieco powyżej granicy słyszalności (około 20 kHz); dlatego przed próbkowaniem sygnał przepuszcza się przez filtr dolnoprzepustowy, żeby wyższe częstotliwości nie ,,złożyły się'' w słyszalny zakres, jak 9 Hz złożyło się do 1 Hz. Reguła z notebooka daje dla 16 bitów $6{,}02\cdot16+1{,}76\approx98$ dB: tyle wynosi teoretyczny stosunek sygnału do szumu kwantyzacji płyty CD.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 1: nagłówek modułu \kod{sampling.py} i splot liniowy}
+Studenci tworzą plik \kod{src/wavelets\_lab/sampling.py}.
+\begin{lstlisting}
+"""Convolution, sampling, aliasing and quantization of signals (week 7)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+
+
+def convolve(x: ArrayLike, h: ArrayLike) -> FloatArray:
+    """Compute the full linear convolution of two finite signals."""
+    signal = np.asarray(x, dtype=np.float64)
+    taps = np.asarray(h, dtype=np.float64)
+    result = np.zeros(signal.size + taps.size - 1)
+    for shift, tap in enumerate(taps):
+        result[shift : shift + signal.size] += tap * signal
+    return result
+\end{lstlisting}
+Do omówienia: \kod{Callable} z \kod{collections.abc} służy tylko do adnotacji typu argumentu \kod{f} w funkcji \kod{sample} (,,coś, co można wywołać''). Współczynniki filtra po angielsku to \emph{taps}. Wycinek \kod{result[shift : shift + signal.size]} to miejsce, w które trafia sygnał przesunięty o \kod{shift}; operator \kod{+=} dodaje do istniejących wartości. Mały przykład na tablicy: \py{convolve([1, 2, 3], [1, 1])} daje $(1,3,5,3)$.
+
+Pierwsza komórka notebooka:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import sampling
+\end{lstlisting}
+Filtrowanie zaszumionego sygnału:
+\begin{lstlisting}
+rng = np.random.default_rng(0)
+n = np.arange(100)
+signal = np.sin(2 * np.pi * n / 50) + 0.3 * rng.standard_normal(n.size)
+average = np.ones(9) / 9
+filtered = sampling.convolve(signal, average)
+plt.figure(figsize=(10, 3.5))
+plt.plot(n, signal, label="noisy signal x")
+plt.plot(np.arange(filtered.size) - 4, filtered, label="x * h (moving average of 9)")
+plt.xlabel("sample index n")
+plt.ylabel("value")
+plt.legend()
+plt.show()
+np.abs(filtered - np.convolve(signal, average)).max()
+\end{lstlisting}
+Do omówienia: \kod{rng} to generator liczb losowych z ziarnem 0; ten sam generator jest używany dalej (w kroku 2), więc kolejność wykonywania komórek ma znaczenie dla wylosowanych liczb. Sygnał to sinusoida o okresie 50 próbek (dwa pełne okresy na 100 próbkach) plus szum gaussowski o odchyleniu $0{,}3$. Oś pozioma dla wyniku to \kod{np.arange(108) - 4}, czyli kompensujemy opóźnienie filtra.
+
+\begin{oczekiwane}
+Wykres: niebieski, poszarpany sygnał na indeksach $0$--$99$ i pomarańczowa, gładka krzywa na indeksach od $-4$ do $103$, która dobrze śledzi sinusoidę. Na obu końcach krzywa wygładzona ,,wjeżdża'' od zera i ,,zjeżdża'' do zera: tam okno filtra obejmuje częściowo zera spoza sygnału. Wynik ma $108=100+9-1$ próbek. Ostatnia linia wypisuje \kod{np.float64(2.220446049250313e-16)}, czyli błąd zaokrągleń: nasza funkcja liczy to samo co \kod{np.convolve}.
+\end{oczekiwane}
+
+\begin{pytanie}
+Dlaczego wygładzony sygnał w środku przedziału ma nieco mniejszą amplitudę niż czysta sinusoida? (Odpowiedź: średnia z 9 kolejnych wartości sinusoidy jest mniejsza od jej wartości w środku okna; dla okresu 50 próbek amplituda maleje do około $0{,}95$. Szum maleje dużo bardziej, mniej więcej trzykrotnie.)
+\end{pytanie}
+
+\subsection{Krok 2: splot cykliczny i twierdzenie o splocie}
+\begin{lstlisting}
+def circular_convolve(x: ArrayLike, h: ArrayLike) -> FloatArray:
+    """Compute the circular convolution of two signals of equal length."""
+    signal = np.asarray(x, dtype=np.float64)
+    taps = np.asarray(h, dtype=np.float64)
+    if signal.shape != taps.shape:
+        raise ValueError("x and h must have the same length")
+    return np.asarray(
+        sum(tap * np.roll(signal, shift) for shift, tap in enumerate(taps))
+    )
+\end{lstlisting}
+Do omówienia: \kod{np.roll(signal, shift)} realizuje $x[(n-\text{shift})\bmod N]$. Wyrażenie w nawiasie \kod{sum(...)} to generator: sumuje $N$ przesuniętych i przemnożonych kopii sygnału bez tworzenia listy. Dla sygnałów różnej długości funkcja zgłasza \kod{ValueError("x and h must have the same length")}. Ta implementacja kosztuje $O(N^2)$ działań.
+
+\begin{lstlisting}
+x, h = rng.standard_normal(64), rng.standard_normal(64)
+direct = sampling.circular_convolve(x, h)
+via_fft = np.fft.ifft(np.fft.fft(x) * np.fft.fft(h)).real
+np.abs(direct - via_fft).max()
+\end{lstlisting}
+Do omówienia: \kod{np.fft.fft(x) * np.fft.fft(h)} to mnożenie widm \emph{element po elemencie} ($X[k]H[k]$), a nie mnożenie macierzy. Wynik \kod{ifft} jest zespolony; część urojona to tylko szum zaokrągleń (w tym przykładzie około $3\cdot10^{-15}$), więc bierzemy \kod{.real}.
+
+\begin{oczekiwane}
+Liczba rzędu $10^{-15}$; w sprawdzonym przebiegu (po wykonaniu poprzedniej komórki) \kod{np.float64(5.329070518200751e-15)}. Obie drogi dają ten sam splot cykliczny: twierdzenie o splocie działa.
+\end{oczekiwane}
+
+\begin{pytanie}
+Czy \kod{np.fft.ifft(np.fft.fft(x) * np.fft.fft(h))} da splot \emph{liniowy} \kod{np.convolve(x, h)}? (Odpowiedź: nie, da splot cykliczny długości 64; końcówka splotu liniowego ,,zawinie się'' na początek. Żeby dostać splot liniowy, trzeba najpierw uzupełnić oba sygnały zerami do długości co najmniej $N+M-1$.)
+\end{pytanie}
+
+\subsection{Krok 3: próbkowanie i rekonstrukcja Shannona}
+\begin{lstlisting}
+def sample(
+    f: Callable[[FloatArray], ArrayLike], rate: float, duration: float
+) -> tuple[FloatArray, FloatArray]:
+    """Sample a function uniformly on ``[0, duration)``."""
+    t = np.arange(int(np.floor(duration * rate))) / rate
+    return t, np.asarray(f(t), dtype=np.float64)
+
+
+def sinc_interpolate(samples: ArrayLike, rate: float, t: ArrayLike) -> FloatArray:
+    """Reconstruct a signal from its samples with the Shannon formula."""
+    values = np.asarray(samples, dtype=np.float64)
+    points = np.asarray(t, dtype=np.float64)
+    nodes = np.arange(values.size) / rate
+    return np.asarray(np.sinc(rate * np.subtract.outer(points, nodes)) @ values)
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item \kod{sample} dostaje \emph{funkcję} \kod{f}, a nie tablicę; wywołuje ją raz na całej tablicy chwil, więc \kod{f} musi być wektorowa (działać na tablicach). Chwile to $n/f_s$ (dzielenie, a nie \kod{np.arange(0, duration, 1/rate)}, żeby uniknąć narastania błędów zaokrągleń).
+  \item W \kod{sinc\_interpolate} macierz \kod{np.subtract.outer(points, nodes)} ma w wierszu $i$, kolumnie $n$ liczbę $t_i - nT$. Pomnożona przez \kod{rate} daje $(t_i-nT)/T$. Po nałożeniu \kod{np.sinc} mnożymy macierz przez wektor próbek: $\sum_n f(nT)\operatorname{sinc}((t_i-nT)/T)$ dla wszystkich $t_i$ naraz.
+  \item \kod{np.sinc} w NumPy to już wersja znormalizowana $\sin(\pi u)/(\pi u)$; nie dzielimy przez $\pi$ drugi raz.
+  \item Rozmiar macierzy w notebooku: $2000\times100$, czyli \kod{t.size} wierszy na \kod{samples.size} kolumn.
+\end{itemize}
+
+\begin{lstlisting}
+rate = 10.0
+t_samples, samples = sampling.sample(
+    lambda s: np.sin(2 * np.pi * 1.3 * s) + 0.5 * np.cos(2 * np.pi * 3.1 * s),
+    rate,
+    10.0,
+)
+t = np.linspace(0.0, 10.0, 2000)
+exact = np.sin(2 * np.pi * 1.3 * t) + 0.5 * np.cos(2 * np.pi * 3.1 * t)
+reconstruction = sampling.sinc_interpolate(samples, rate, t)
+fig, axes = plt.subplots(2, 1, figsize=(10, 6), sharex=True)
+axes[0].plot(t, exact, label="signal")
+axes[0].plot(t, reconstruction, "--", label="sinc reconstruction")
+axes[0].plot(t_samples, samples, "o", label="samples (10 Hz)")
+axes[0].set_xlabel("time t [s]")
+axes[0].set_ylabel("value")
+axes[0].legend()
+axes[1].plot(t, reconstruction - exact)
+axes[1].set_xlabel("time t [s]")
+axes[1].set_ylabel("reconstruction error")
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{lambda s: ...} definiuje funkcję bez nazwy (argument \kod{s}, wartość to wyrażenie po dwukropku). Ten sam wzór liczymy jeszcze raz na gęstej siatce \kod{t} jako \kod{exact}. \kod{sharex=True} daje obu panelom wspólną oś czasu.
+
+\begin{oczekiwane}
+Górny panel: 100 kropek (próbek w chwilach $0;\ 0{,}1;\ \dots;\ 9{,}9$ s), ciągła krzywa sygnału i przerywana rekonstrukcja, które w środku przedziału są nie do odróżnienia. Dolny panel: błąd praktycznie zerowy na większości przedziału (sprawdzone: na $[2,8]$ s mniej niż $10^{-3}$), małe oscylacje przy $t$ bliskim 0 (do około $0{,}06$) i przed końcem, a przy samym $t=10$ s ostry spadek do $-0{,}5$, bo $t=10$ leży już za ostatnią próbką (zob. teorię). Legenda górnego panelu może zasłaniać kilka kropek w prawym górnym rogu.
+\end{oczekiwane}
+
+\begin{pytanie}
+Co zobaczymy, gdy w tej komórce zmienimy \kod{rate} na $5{,}0$? (Odpowiedź: $5<6{,}2$ Hz, warunek Shannona nie jest spełniony; składowa $3{,}1$ Hz ma częstotliwość pozorną $|3{,}1-5|=1{,}9$ Hz i rekonstrukcja będzie wyraźnie inna niż sygnał na całym przedziale.)
+\end{pytanie}
+
+\subsection{Krok 4: aliasing}
+\begin{lstlisting}
+def aliased_frequency(frequency: float, rate: float) -> float:
+    """Return the apparent frequency of a sampled sinusoid."""
+    folded = abs(frequency) % rate
+    return float(min(folded, rate - folded))
+\end{lstlisting}
+Do omówienia: \kod{\%} to reszta z dzielenia, działa też dla liczb zmiennoprzecinkowych (\kod{9.0 \% 10.0 == 9.0}, \kod{14 \% 10 == 4}). \kod{abs} obsługuje ujemne częstotliwości. Przykłady: $f=11$, $f_s=10$ daje 1; $f=14$ daje 4; $f=5$ daje 5 (dokładnie na granicy Nyquista).
+
+\begin{lstlisting}
+rate, frequency = 10.0, 9.0
+alias = sampling.aliased_frequency(frequency, rate)
+t = np.linspace(0.0, 2.0, 2000)
+t_samples = np.arange(0.0, 2.0, 1 / rate)
+plt.figure(figsize=(10, 3.5))
+plt.plot(
+    t, np.cos(2 * np.pi * frequency * t), alpha=0.4, label=f"{frequency} Hz signal"
+)
+plt.plot(t, np.cos(2 * np.pi * alias * t), label=f"apparent {alias} Hz signal")
+plt.plot(
+    t_samples, np.cos(2 * np.pi * frequency * t_samples), "ko", label="samples at 10 Hz"
+)
+plt.xlabel("time t [s]")
+plt.ylabel("value")
+plt.legend(loc="lower right")
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{alpha=0.4} rysuje szybki sygnał półprzezroczyście, żeby nie zasłaniał reszty. \kod{"ko"} to czarne (\kod{k}) kółka (\kod{o}) bez linii. Etykieta \kod{f"\{frequency\} Hz signal"} pokaże \kod{9.0 Hz signal}, bo \kod{frequency} to liczba zmiennoprzecinkowa.
+
+\begin{oczekiwane}
+Na przedziale 2 s: gęsta, blada sinusoida 9 Hz (18 okresów), wyraźna sinusoida 1 Hz (2 okresy) i 20 czarnych kropek, które leżą \emph{dokładnie} na krzywej 1 Hz (a jednocześnie na krzywej 9 Hz). W legendzie: ,,9.0 Hz signal'', ,,apparent 1.0 Hz signal'', ,,samples at 10 Hz''. Po samych kropkach nie da się stwierdzić, która sinusoida była prawdziwa.
+\end{oczekiwane}
+
+\begin{lstlisting}
+true_frequencies = np.linspace(0.0, 25.0, 501)
+apparent = [sampling.aliased_frequency(f, 10.0) for f in true_frequencies]
+plt.figure(figsize=(8, 3.5))
+plt.plot(true_frequencies, apparent)
+plt.axhline(5.0, color="k", linestyle="--", label="Nyquist frequency 5 Hz")
+plt.xlabel("true frequency [Hz]")
+plt.ylabel("apparent frequency [Hz]")
+plt.legend()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{aliased\_frequency} działa na jednej liczbie, a nie na tablicy, więc wywołujemy ją w wyrażeniu listowym (\emph{list comprehension}) dla każdej z 501 częstotliwości (krok $0{,}05$ Hz). \kod{plt.axhline} rysuje poziomą linię na wysokości 5 Hz.
+
+\begin{oczekiwane}
+Zygzak: od 0 do 5 Hz linia $y=x$ (częstotliwość widziana poprawnie), od 5 do 10 Hz spadek do 0, od 10 do 15 Hz wzrost do 5, od 15 do 20 Hz spadek do 0, od 20 do 25 Hz wzrost do 5. Wierzchołki dotykają przerywanej linii Nyquista 5 Hz.
+\end{oczekiwane}
+
+\begin{pytanie}
+Z jaką najmniejszą częstotliwością trzeba próbkować sygnał 9 Hz, żeby nie było aliasingu? (Odpowiedź: większą niż 18 Hz, czyli $2\cdot9$ Hz.)
+\end{pytanie}
+
+\subsection{Krok 5: kwantyzacja i SQNR}
+\begin{lstlisting}
+def quantize(
+    x: ArrayLike, n_bits: int, value_range: tuple[float, float] = (-1.0, 1.0)
+) -> FloatArray:
+    """Quantize a signal uniformly with ``2 ** n_bits`` levels."""
+    low, high = value_range
+    if n_bits < 1:
+        raise ValueError("n_bits must be at least 1")
+    if high <= low:
+        raise ValueError("value_range must satisfy low < high")
+    levels = 2**n_bits
+    cell = (high - low) / levels
+    index = np.floor((np.asarray(x, dtype=np.float64) - low) / cell)
+    index = np.clip(index, 0, levels - 1)
+    return np.asarray(low + (index + 0.5) * cell, dtype=np.float64)
+
+
+def sqnr(signal: ArrayLike, quantized: ArrayLike) -> float:
+    """Return the signal-to-quantization-noise ratio in decibels."""
+    original = np.asarray(signal, dtype=np.float64)
+    noise = original - np.asarray(quantized, dtype=np.float64)
+    noise_power = np.mean(noise**2)
+    if noise_power == 0:
+        return float("inf")
+    return float(10.0 * np.log10(np.mean(original**2) / noise_power))
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item \kod{low, high = value\_range} rozpakowuje krotkę. Domyślny przedział $(-1,1)$ pasuje do sygnałów o amplitudzie 1.
+  \item \kod{np.floor} daje numer komórki; \kod{np.clip(index, 0, levels - 1)} załatwia dwa przypadki: wartości poniżej \kod{low} i wartości $\ge$\kod{high}. Bez obcięcia $x=1$ dostałby numer $L$, czyli komórkę poza zakresem. Przykład: \py{quantize([1.0, -1.0, 2.0, -3.0, 0.0], 1)} daje $(0{,}5;\ -0{,}5;\ 0{,}5;\ -0{,}5;\ 0{,}5)$; zero trafia do górnej komórki.
+  \item W \kod{sqnr} przypadek bez błędu (np. \kod{sqnr(x, x)}) zwraca nieskończoność \kod{float("inf")} zamiast dzielić przez zero.
+\end{itemize}
+
+\begin{lstlisting}
+x = np.sin(np.linspace(0.0, 2 * np.pi, 10000))
+bits = np.arange(1, 13)
+fig, axes = plt.subplots(1, 2, figsize=(14, 4))
+axes[0].plot(x[:2500], label="signal")
+axes[0].plot(sampling.quantize(x, 3)[:2500], label="3 bits")
+axes[0].set_xlabel("sample index")
+axes[0].set_ylabel("value")
+axes[0].legend()
+axes[1].plot(
+    bits,
+    [sampling.sqnr(x, sampling.quantize(x, b)) for b in bits],
+    "o-",
+    label="measured",
+)
+axes[1].plot(bits, 6.02 * bits + 1.76, "k--", label="6.02 b + 1.76")
+axes[1].set_xlabel("bits b")
+axes[1].set_ylabel("SQNR [dB]")
+axes[1].legend()
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{x} to jeden pełny okres sinusoidy na 10\,000 próbkach, \kod{x[:2500]} to jego pierwsza ćwiartka (od 0 do maksimum 1). \kod{bits} to liczby $1,\dots,12$; wyrażenie \kod{6.02 * bits + 1.76} liczy prostą reguły od razu dla całej tablicy.
+
+\begin{oczekiwane}
+Lewy panel: gładka ćwiartka sinusoidy od 0 do 1 i pomarańczowe schody. Ponieważ pokazana jest tylko ćwiartka okresu (wartości od 0 do 1), widać \textbf{4} z 8 poziomów 3-bitowych: $0{,}125$, $0{,}375$, $0{,}625$, $0{,}875$. Pozostałe 4 (ujemne) pojawiłyby się w dalszej części sygnału. Schody nigdy nie dochodzą do 1, największy poziom to $0{,}875$; błąd nie przekracza $0{,}125$. Prawy panel: zmierzone punkty leżą prawie na prostej przerywanej o nachyleniu około 6 dB na bit; dla 1--3 bitów są nieco poniżej (1 bit: około $6{,}4$ dB wobec $7{,}8$; 3 bity: około $19{,}1$ wobec $19{,}8$), od około 6 bitów praktycznie się z nią pokrywają (12 bitów: około $73{,}95$ dB wobec $74{,}0$).
+\end{oczekiwane}
+
+\begin{pytanie}
+Ile bitów potrzeba, żeby SQNR pełnej sinusoidy przekroczył 90 dB? (Odpowiedź: z reguły $6{,}02b+1{,}76>90$, czyli $b\ge15$; 16 bitów płyty CD daje około 98 dB.)
+\end{pytanie}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice \kod{ndarray} i operacje wektorowe (opisane w tygodniu 1). Dziś dodatkowo: splot \kod{np.convolve}, przesunięcie cykliczne \kod{np.roll}, funkcja \kod{np.sinc}, ,,iloczyn zewnętrzny'' \kod{np.subtract.outer}, generator losowy i podmoduł \kod{np.fft}.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy (opisane w tygodniu 1). Dziś dużo wykresów funkcji jednej zmiennej, panele ze wspólną osią i pozioma linia pomocnicza.
+  \item[\kod{collections.abc.Callable}] Abstrakcyjny typ z biblioteki standardowej: ,,obiekt, który można wywołać''. Zapis \kod{Callable[[FloatArray], ArrayLike]} (w adnotacji funkcji \kod{sample}) oznacza funkcję przyjmującą jedną tablicę i zwracającą coś tablicopodobnego. Tylko do adnotacji typu argumentu \kod{f} w \kod{sample}.
+  \item[\kod{wavelets\_lab.sampling}] Moduł kursu z tego tygodnia: splot, próbkowanie, rekonstrukcja Shannona, aliasing i kwantyzacja sygnałów 1D. Importuje tylko NumPy.
+\end{description}
+
+\subsection{Funkcje NumPy}
+\funkcja{np.convolve(a, v, mode="full")}{NumPy}
+Splot liniowy dwóch tablic jednowymiarowych. W domyślnym trybie \kod{"full"} wynik ma długość $N+M-1$ i jest równy \kod{sampling.convolve}. Tryb \kod{"same"} zwraca środkowe $\max(N,M)$ próbek, \kod{"valid"} tylko te, w których filtr w całości nakłada się na sygnał ($\max(N,M)-\min(N,M)+1$ próbek). W notebooku służy jako wzorzec do porównania.
+
+\funkcja{np.roll(a, shift, axis=None)}{NumPy}
+Przesunięcie cykliczne: elementy przesuwają się o \kod{shift} pozycji w prawo, a te, które ,,wypadają'' z końca, wracają na początek. \kod{np.roll(x, k)[n] == x[(n - k) \% N]}. Ujemne \kod{shift} przesuwa w lewo. Bez \kod{axis} tablica wielowymiarowa jest najpierw spłaszczana, więc dla obrazów trzeba podać oś. Zwraca kopię.
+
+\funkcja{np.sinc(x)}{NumPy}
+Znormalizowana funkcja sinc: $\sin(\pi x)/(\pi x)$, z wartością $1$ w $x=0$ (bez dzielenia przez zero). Ma zera w niezerowych liczbach całkowitych (\kod{np.sinc(1)} to około $4\cdot10^{-17}$, zero z dokładnością do zaokrągleń), \kod{np.sinc(0.5)} $=2/\pi\approx0{,}637$. Pułapka: w części podręczników ,,sinc'' oznacza $\sin x/x$ bez $\pi$.
+
+\funkcja{np.subtract.outer(a, b)}{NumPy (metoda ufunc)}
+Macierz wszystkich różnic: element $[i,j]$ to \kod{a[i] - b[j]}; dla \kod{a} długości $P$ i \kod{b} długości $Q$ kształt $(P,Q)$. Analogicznie \kod{np.multiply.outer} (tydzień 5). Równoważne \kod{a[:, None] - b[None, :]} (rozgłaszanie).
+
+\funkcja{A @ v}{operator mnożenia macierzy (opisany w tygodniu 1)}
+Macierz $(P,Q)$ razy wektor długości $Q$ daje wektor długości $P$; w \kod{sinc\_interpolate} to suma szeregu Shannona dla wszystkich punktów naraz.
+
+\funkcja{np.fft.fft(x), np.fft.ifft(X)}{numpy.fft (opisane w tygodniu 5)}
+DFT i odwrotna DFT w konwencji $X[k]=\sum_n x[n]e^{-2\pi ikn/N}$, $x[n]=\frac1N\sum_k X[k]e^{2\pi ikn/N}$. Wynik zawsze zespolony. Iloczyn \kod{fft(x) * fft(h)} to mnożenie element po elemencie.
+
+\funkcja{np.random.default\_rng(seed)}{numpy.random}
+Tworzy generator liczb losowych (obiekt klasy \kod{numpy.random.Generator}) z ustalonym ziarnem; to samo ziarno daje ten sam ciąg liczb, więc wyniki notebooka są powtarzalne. Każde wywołanie metody generatora zużywa kolejne liczby z ciągu.
+
+\funkcja{rng.standard\_normal(size)}{metoda numpy.random.Generator}
+Tablica \kod{size} niezależnych liczb z rozkładu normalnego $N(0,1)$. Mnożona przez $0{,}3$ daje szum o odchyleniu $0{,}3$.
+
+\funkcja{np.arange(n), np.arange(start, stop, step)}{NumPy}
+Ciąg arytmetyczny bez końca \kod{stop}. \kod{np.arange(100)} to indeksy $0,\dots,99$; \kod{np.arange(0.0, 2.0, 1 / rate)} to chwile próbkowania $0;\ 0{,}1;\ \dots;\ 1{,}9$ (20 liczb). Pułapka: z niecałkowitym krokiem liczba elementów może się różnić o jeden przez zaokrąglenia; dlatego \kod{sample} używa \kod{np.arange(count) / rate}.
+
+\funkcja{np.linspace(start, stop, num)}{NumPy}
+\kod{num} równo rozłożonych punktów \emph{z} oboma końcami. \kod{np.linspace(0.0, 10.0, 2000)} ma krok $10/1999\approx0{,}005$ (a nie $0{,}005$ dokładnie), bo przedziałów jest 1999.
+
+\funkcja{np.ones(n), np.zeros(n)}{NumPy}
+Tablica $n$ jedynek lub zer (\kod{float64}). \kod{np.ones(9) / 9} to filtr średniej ruchomej, \kod{np.zeros(N + M - 1)} to początkowy wynik splotu.
+
+\funkcja{np.sin, np.cos, np.pi}{NumPy}
+Sinus i cosinus (argument w radianach) element po elemencie oraz stała $\pi$. $\sin(2\pi f t)$ to sinusoida o częstotliwości $f$ Hz, gdy $t$ jest w sekundach.
+
+\funkcja{np.floor(x)}{NumPy}
+Część całkowita w dół (podłoga) element po elemencie; wynik pozostaje typu \kod{float}. W \kod{sample} opakowany w \kod{int(...)}, żeby dostać liczbę całkowitą dla \kod{np.arange}.
+
+\funkcja{np.clip(x, low, high)}{NumPy (opisane w tygodniu 1)}
+Obcina wartości do przedziału $[\text{low},\text{high}]$; w \kod{quantize} numery komórek do $0,\dots,L-1$.
+
+\funkcja{np.mean(a), np.log10(x), np.abs(x)}{NumPy}
+Średnia, logarytm dziesiętny, wartość bezwzględna (dla liczb zespolonych moduł). Wyrażenie \kod{np.mean(noise**2)} to moc (średni kwadrat) sygnału błędu, a \kod{np.abs(a - b).max()} to norma maksimum różnicy.
+
+\funkcja{a ** 2, 2 ** n\_bits}{operator potęgowania}
+Potęga element po elemencie; \kod{2**n\_bits} to liczba poziomów kwantyzacji.
+
+\funkcja{a.size, a.shape, a.max()}{atrybuty i metody ndarray (opisane w tygodniu 1)}
+Liczba elementów, kształt, maksimum. \kod{signal.shape != taps.shape} sprawdza równość długości.
+
+\funkcja{z.real}{atrybut ndarray}
+Część rzeczywista tablicy zespolonej (wynik \kod{ifft}).
+
+\funkcja{np.float64(...)}{skalar NumPy}
+Tak Jupyter wyświetla liczbę zwróconą przez operacje NumPy, na przykład wynik pierwszej komórki z~filtrem: \kod{np.float64(2.220446049250313e-16)}. Taka liczba zachowuje się jak \kod{float}.
+
+\subsection{Matplotlib}
+\funkcja{plt.plot(x, y, fmt, label=..., alpha=...)}{matplotlib.pyplot}
+Wykres łamanej. Trzeci argument to skrócony format: \verb|"--"| linia przerywana, \kod{"o"} same kółka, \kod{"ko"} czarne kółka, \verb|"o-"| kółka połączone linią, \verb|"k--"| czarna przerywana. \kod{label} to opis do legendy, \kod{alpha} przezroczystość od 0 (niewidoczne) do 1 (pełny kolor). Z jednym argumentem rysuje względem indeksów $0,1,\dots$ (tak jest dla \kod{x[:2500]}).
+
+\funkcja{plt.subplots(nrows, ncols, figsize, sharex=True)}{matplotlib.pyplot}
+Siatka paneli (opisana w tygodniu 1); \kod{sharex=True} sprawia, że panele mają wspólny zakres osi poziomej (przybliżenie jednego przybliża drugi) i ukrywa liczby na osi poziomej górnego panelu (podpis ustawiony przez \kod{set\_xlabel} zostaje). Dziś układy $2\times1$ (rekonstrukcja i błąd) oraz $1\times2$ (schody i SQNR).
+
+\funkcja{ax.plot, ax.set\_xlabel, ax.set\_ylabel, ax.legend}{matplotlib.axes.Axes}
+Obiektowe odpowiedniki \kod{plt.plot}, \kod{plt.xlabel}, \kod{plt.ylabel}, \kod{plt.legend}, działające na konkretnym panelu \kod{axes[i]}.
+
+\funkcja{plt.legend(loc="best")}{matplotlib.pyplot}
+Legenda z etykiet \kod{label}. \kod{loc="lower right"} ustawia ją w prawym dolnym rogu; domyślnie Matplotlib szuka miejsca, gdzie zasłania najmniej.
+
+\funkcja{plt.axhline(y, color=..., linestyle=..., label=...)}{matplotlib.pyplot}
+Pozioma linia na wysokości \kod{y} przez całą szerokość panelu; \kod{color="k"} czarny, \verb|linestyle="--"| przerywana.
+
+\funkcja{plt.figure, plt.xlabel, plt.ylabel, plt.show, plt.tight\_layout}{matplotlib.pyplot (opisane w tygodniu 1)}
+Nowa figura, podpisy osi, wyświetlenie, poprawa odstępów.
+
+\subsection{Elementy języka Python}
+\funkcja{lambda s: wyrażenie}{wyrażenie lambda}
+Funkcja bez nazwy, której wartością jest jedno wyrażenie. \kod{lambda s: np.sin(2 * np.pi * 1.3 * s) + ...} to funkcja $s\mapsto f(s)$, przekazana do \kod{sample} jako argument. Wewnątrz nie ma \kod{return} ani wielu instrukcji.
+
+\funkcja{[g(f) for f in kolekcja]}{wyrażenie listowe (list comprehension)}
+Tworzy listę wartości \kod{g(f)} dla kolejnych elementów. Używane, gdy funkcja (np. \kod{aliased\_frequency}, \kod{sqnr}) działa na pojedynczych liczbach lub zwraca jedną liczbę. Wynik to zwykła lista Pythona; \kod{plt.plot} przyjmuje ją bez konwersji.
+
+\funkcja{sum(g(k) for k in ...)}{wbudowana sum z generatorem}
+Suma wartości generowanych ,,w locie''. Dla tablic NumPy daje tablicę (suma element po elemencie), bo zaczyna od $0$ i dodaje kolejne tablice.
+
+\funkcja{enumerate(taps)}{wbudowana}
+Pary \kod{(indeks, element)}: w splocie \kod{(shift, tap)}, czyli przesunięcie i współczynnik filtra.
+
+\funkcja{abs(x), min(a, b), float(x), int(x)}{wbudowane}
+Wartość bezwzględna, mniejsza z dwóch liczb, zamiana na \kod{float}, zamiana na \kod{int} (obcięcie części ułamkowej). \kod{float("inf")} to nieskończoność.
+
+\funkcja{a \% b}{operator reszty}
+Reszta z dzielenia, także dla liczb zmiennoprzecinkowych; dla dodatniego \kod{b} wynik jest w $[0,b)$.
+
+\funkcja{rate, frequency = 10.0, 9.0}{przypisanie wielokrotne}
+Przypisanie dwóch nazw naraz (rozpakowanie krotki). Tak samo działa \kod{t, samples = sample(...)} oraz, w kroku 2, \kod{x, h = rng.standard\_normal(64), rng.standard\_normal(64)}.
+
+\funkcja{raise ValueError(...)}{instrukcja}
+Zgłoszenie wyjątku przy złych argumentach: różne długości w \kod{circular\_convolve}, \kod{n\_bits < 1} lub pusty przedział w \kod{quantize}.
+
+\funkcja{Callable[[FloatArray], ArrayLike], tuple[float, float], tuple[FloatArray, FloatArray]}{adnotacje typów}
+Funkcja jednej tablicy; para liczb (przedział); para tablic (chwile i wartości próbek). Nie zmieniają działania, sprawdza je \kod{mypy}.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.sampling}}
+\funkcja{convolve(x, h) -> FloatArray}{wavelets\_lab.sampling}
+Pełny splot liniowy $y[n]=\sum_k h[k]x[n-k]$ dwóch skończonych sygnałów. Wejście: sygnał \kod{x} długości $N$ i filtr \kod{h} długości $M$ (dowolne tablicopodobne, konwertowane na \kod{float64}). Wynik: tablica \kod{float64} długości $N+M-1$, równa \kod{np.convolve(x, h)}. Pętla po współczynnikach filtra, więc szybka dla krótkich filtrów; dla filtra długości porównywalnej z sygnałem kosztuje $O(NM)$. Wynik jest opóźniony względem wejścia: dla filtra symetrycznego o $(M-1)/2$ próbek.
+
+\funkcja{circular\_convolve(x, h) -> FloatArray}{wavelets\_lab.sampling}
+Splot cykliczny $y[n]=\sum_k h[k]x[(n-k)\bmod N]$ dwóch sygnałów tej samej długości $N$; wynik ma długość $N$. Zgłasza \kod{ValueError("x and h must have the same length")}, gdy kształty są różne. Zgodnie z twierdzeniem o splocie równy \kod{np.fft.ifft(np.fft.fft(x) * np.fft.fft(h)).real} z dokładnością do zaokrągleń. Koszt $O(N^2)$.
+
+\funkcja{sample(f, rate, duration) -> tuple[FloatArray, FloatArray]}{wavelets\_lab.sampling}
+Próbkowanie równomierne funkcji czasu na $[0,\text{duration})$. Argumenty: \kod{f} wektorowa funkcja (np. \kod{lambda}), \kod{rate} liczba próbek na jednostkę czasu ($f_s$), \kod{duration} długość przedziału. Zwraca parę \kod{(t, samples)}: chwile $t_n=n/f_s$ dla $n=0,\dots,\lfloor \text{duration}\cdot\text{rate}\rfloor-1$ i wartości $f(t_n)$ jako \kod{float64}. Koniec przedziału nie jest próbkowany (dla \kod{rate=10}, \kod{duration=10} ostatnia chwila to $9{,}9$). Przykład: \py{sample(np.sin, 3, 1.0)} daje chwile $0,\frac13,\frac23$.
+
+\funkcja{sinc\_interpolate(samples, rate, t) -> FloatArray}{wavelets\_lab.sampling}
+Wzór Shannona $\sum_n f(nT)\operatorname{sinc}((t-nT)/T)$, $T=1/\text{rate}$, obcięty do podanych próbek $n=0,\dots,\text{len}-1$ (zakłada, że pierwsza próbka jest w chwili 0). Argumenty: próbki, częstotliwość próbkowania, punkty \kod{t} (dowolne, także między próbkami i poza przedziałem). Wynik: tablica wartości w punktach \kod{t}. Dokładny w węzłach; między węzłami dokładny tylko dla sygnałów pasmowo ograniczonych poniżej $f_s/2$ i z dala od końców przedziału. Pamięć: macierz o rozmiarze \kod{len(t)} $\times$ \kod{len(samples)}.
+
+\funkcja{aliased\_frequency(frequency, rate) -> float}{wavelets\_lab.sampling}
+Częstotliwość pozorna sinusoidy o częstotliwości \kod{frequency} próbkowanej z \kod{rate}: $\min(r,f_s-r)$ dla $r=|f|\bmod f_s$, zawsze w $[0,f_s/2]$. Działa na pojedynczych liczbach (\kod{abs}, \kod{min} są wbudowane w Pythona), a nie na tablicach. Przykłady: $(9,10)\to1$, $(11,10)\to1$, $(14,10)\to4$, $(5,10)\to5$, $(3{,}1;\,10)\to3{,}1$.
+
+\funkcja{quantize(x, n\_bits, value\_range=(-1.0, 1.0)) -> FloatArray}{wavelets\_lab.sampling}
+Kwantyzacja równomierna na $2^{\text{n\_bits}}$ poziomach: przedział \kod{value\_range} $=(a,c)$ dzielony na komórki szerokości $\Delta=(c-a)/2^b$, każda wartość zastępowana środkiem komórki $a+(j+\frac12)\Delta$. Wartości spoza przedziału są przypisywane do pierwszej lub ostatniej komórki. Zgłasza \kod{ValueError} dla \kod{n\_bits < 1} lub $c\le a$. Wynik ma tylko $2^b$ różnych wartości; 0 nie jest jedną z nich.
+
+\funkcja{sqnr(signal, quantized) -> float}{wavelets\_lab.sampling}
+Stosunek sygnału do szumu kwantyzacji w decybelach: $10\log_{10}(\overline{x^2}/\overline{(x-q)^2})$, gdzie kreska to średnia. Zwraca \kod{inf}, gdy błąd jest zerowy. Działa dla dowolnego ,,przybliżenia'' sygnału, nie tylko kwantyzacji. Dla pełnej sinusoidy i $b$ bitów około $6{,}02b+1{,}76$ dB.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Splot z wynikiem długości $N$ zamiast $N+M-1$ (zgubione ,,ogony''), albo pętla po $n$ z indeksami ujemnymi \kod{x[n - k]}: w Pythonie \kod{x[-1]} to \emph{ostatni} element, więc błąd nie zgłasza wyjątku, tylko daje splot cykliczny.
+  \item Rysowanie wyniku filtrowania względem \kod{n} bez kompensacji opóźnienia: wygładzona krzywa jest przesunięta o 4 próbki w prawo.
+  \item Mylenie splotu cyklicznego z liniowym przy porównaniu z FFT.
+  \item Zapominanie o \kod{.real} po \kod{np.fft.ifft}: porównanie tablicy zespolonej z rzeczywistą działa, ale wynik \kod{np.abs} zawiera też część urojoną.
+  \item Przekazywanie do \kod{sample} tablicy wartości zamiast funkcji (błąd \kod{'numpy.ndarray' object is not callable}).
+  \item Użycie \kod{np.sinc(x / np.pi)} albo własnego $\sin x/x$: NumPy już zawiera $\pi$ w definicji.
+  \item Rekonstrukcja z \kod{rate} różnym od tego, z którym próbkowano: węzły są w złych chwilach.
+  \item Wywołanie \kod{aliased\_frequency} na całej tablicy: \kod{min} z Pythona nie działa element po elemencie (\kod{ValueError} o niejednoznacznej wartości logicznej tablicy).
+  \item W \kod{quantize} brak \kod{np.clip}: wartość równa górnej granicy dostaje nieistniejący poziom $L$.
+  \item Liczenie SQNR jako $20\log_{10}$ z mocy (zamiast z amplitud): wynik dwa razy za duży.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Ile próbek ma splot sygnału długości 100 z filtrem długości 9? Skąd ta liczba? (Odp.: 108; ostatnia niezerowa próbka to $h[8]x[99]$, indeks $107$.)
+  \item Oblicz ręcznie splot cykliczny $(1,2,3,4)\circledast(0,1,0,0)$. (Odp.: $(4,1,2,3)$, przesunięcie cykliczne o 1.)
+  \item Udowodnij twierdzenie o splocie dla DFT. (Odp.: zamiana zmiennej $m=n-j$ i okresowość wykładnika.)
+  \item Dlaczego w punkcie $t=10$ s rekonstrukcja z notebooka daje dokładnie 0? (Odp.: $t=100T$, a wszystkie dostępne próbki mają $\operatorname{sinc}(100-n)=0$ dla $n=0,\dots,99$.)
+  \item Jaka jest częstotliwość pozorna sygnału 23 Hz próbkowanego z 10 Hz? A 7{,}5 Hz? (Odp.: $23\bmod10=3$, więc 3 Hz; $\min(7{,}5;\,2{,}5)=2{,}5$ Hz.)
+  \item Zmień w komórce o aliasingu częstotliwość na 11 Hz. Co pokaże wykres? (Odp.: znów pozorne 1 Hz; próbki 11-hercowego cosinusa też leżą na cosinusie 1 Hz.)
+  \item Ile wynosi największy błąd kwantyzacji 8-bitowej na $[-1,1]$? (Odp.: $\Delta/2=1/256\approx0{,}0039$.)
+  \item Wyprowadź regułę $6{,}02b+1{,}76$ dB. Co się zmieni, gdy sinusoida ma amplitudę $0{,}5$ zamiast 1, a przedział kwantyzacji zostaje $[-1,1]$? (Odp.: moc sygnału spada 4 razy, więc SQNR maleje o około 6 dB, czyli ,,tracimy'' jeden bit.)
+\end{enumerate}
+
+\end{document}

@@ -1,0 +1,662 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{3}{Szum, filtry wygładzające i krawędzie}{wavelets\_lab.filters, wavelets\_lab.edges}{notebooks/03\_noise\_filters\_edges.ipynb}
+
+\setlength{\emergencystretch}{3em}
+\begin{document}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item zna model addytywnego białego szumu gaussowskiego i umie go symulować z ustalonym ziarnem generatora;
+  \item mierzy jakość obrazu błędem średniokwadratowym (MSE) i współczynnikiem PSNR w decybelach;
+  \item rozumie dwuwymiarowy splot obrazu z maską, rolę odbicia maski i przedłużenia lustrzanego na brzegu;
+  \item pisze splot bez pętli, za pomocą \kod{np.pad}, \kod{sliding\_window\_view} i \kod{np.einsum};
+  \item stosuje filtr Gaussa $3\times3$ i $5\times5$ oraz filtr medianowy i umie porównać ich zachowanie na szumie i na krawędzi;
+  \item oblicza gradient obrazu maskami Sobela, jego długość i kierunek;
+  \item rozumie i implementuje wszystkie kroki detektora krawędzi Canny'ego: wygładzenie, gradient, kwantyzacja kierunku, tłumienie niemaksymalnych wartości, progowanie z histerezą;
+  \item rozumie wpływ progów na wynik detektora.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--10 min & Teoria: model szumu, MSE i PSNR. \\
+10--20 min & Live coding w \kod{filters.py}: nagłówek, \kod{add\_gaussian\_noise}, \kod{mse}, \kod{psnr}; notebook: zaszumiony wiersz obrazu. \\
+20--40 min & Teoria: splot, maski Gaussa, mediana. Kod: \kod{convolve2d}, \kod{gaussian\_filter}, \kod{median\_filter}, \kod{two\_level\_image}. \\
+40--52 min & Notebook: porównanie filtrów (PSNR), Gauss a mediana na krawędzi. \\
+52--65 min & Teoria: gradient, maski Sobela. Kod w \kod{edges.py}: nagłówek, \kod{gradient}, \kod{gradient\_magnitude}; notebook: $g_x$, $g_y$, długość gradientu. \\
+65--82 min & Algorytm Canny'ego: \kod{quantize\_direction}, \kod{non\_maximum\_suppression}, \kod{hysteresis\_threshold}, \kod{canny}; notebook: krawędzie po kolei. \\
+82--90 min & Wpływ progów, podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Model szumu}
+Obraz zaszumiony to
+\[
+  g(m,n) = f(m,n) + \sigma\,\xi(m,n),
+\]
+gdzie $f$ to obraz czysty, a $\xi(m,n)$ to niezależne zmienne losowe o rozkładzie normalnym $N(0,1)$, osobna dla każdego piksela (szum \emph{biały}: brak korelacji między pikselami; \emph{gaussowski}: rozkład normalny; \emph{addytywny}: dodawany do obrazu). Parametr $\sigma$ to odchylenie standardowe szumu w jednostkach jasności. Dla $\sigma=20$ około $68\%$ pikseli zmienia się o nie więcej niż $\pm20$ (reguła jednego sigma; w naszej symulacji wyszło $68{,}2\%$). Szumu nie obcinamy do $[0,255]$, żeby zachować dokładnie ten model: w notebooku zaszumiony \kod{camera} ma wartości od około $-68$ do około $318$.
+
+\subsection{Miary jakości: MSE i PSNR}
+Dla obrazu odniesienia $f$ i obrazu badanego $g$ o $P$ pikselach
+\[
+  \mathrm{MSE}(f,g)=\frac1P\sum_{m,n}\bigl(f(m,n)-g(m,n)\bigr)^2,\qquad
+  \mathrm{PSNR}(f,g)=10\log_{10}\frac{255^2}{\mathrm{MSE}(f,g)}\ \text{[dB]}.
+\]
+Im większy PSNR, tym lepiej; dla identycznych obrazów $\mathrm{MSE}=0$ i $\mathrm{PSNR}=+\infty$. Dla samego szumu $\mathrm{MSE}\approx\sigma^2$, więc
+\[
+  \mathrm{PSNR}\approx 20\log_{10}\frac{255}{\sigma}=20\log_{10}12{,}75\approx22{,}1\ \text{dB}\quad\text{dla }\sigma=20,
+\]
+co zgadza się z wartością w notebooku. Dwukrotne zmniejszenie amplitudy błędu to $+20\log_{10}2\approx+6$ dB.
+
+\subsection{Splot dwuwymiarowy}
+Maska (jądro) $h$ to mała tablica o nieparzystych bokach $(2p+1)\times(2q+1)$, indeksowana od środka: $h(k,l)$, $|k|\le p$, $|l|\le q$. Splot obrazu z maską to
+\[
+  (f*h)(m,n)=\sum_{k=-p}^{p}\sum_{l=-q}^{q} h(k,l)\,f(m-k,\,n-l).
+\]
+Każdy piksel wyniku jest średnią ważoną pikseli z jego otoczenia. Minusy w $f(m-k,n-l)$ oznaczają, że maska jest ,,odwrócona'' o $180^\circ$ względem otoczenia; bez odwrócenia mamy \emph{korelację} $\sum h(k,l)f(m+k,n+l)$. Dla masek symetrycznych (jak maski Gaussa) splot i korelacja są tym samym; dla maski Sobela nie, i do tego wrócimy.
+
+\textbf{Brzeg obrazu.} Przy pikselach brzegowych część otoczenia wychodzi poza obraz. Przedłużamy obraz przez odbicie lustrzane (tryb \kod{"symmetric"}: piksel brzegowy jest powtórzony, np. wiersz $1,2,3$ przedłużony o 2 w każdą stronę to $2,1,\,1,2,3,\,3,2$). Tak jak w tygodniu 2 (\kod{mirror\_extend}): odbicie nie tworzy sztucznego skoku, więc filtr nie ,,widzi'' fałszywej krawędzi na brzegu. Dzięki temu wynik ma ten sam kształt co obraz.
+
+\subsection{Filtr Gaussa}
+Maski z notatek do wykładu to całkowitoliczbowe przybliżenia funkcji Gaussa, podzielone przez sumę elementów:
+\[
+  G_3=\frac1{16}\begin{pmatrix}1&2&1\\2&4&2\\1&2&1\end{pmatrix},\qquad
+  G_5=\frac1{159}\begin{pmatrix}2&4&5&4&2\\4&9&12&9&4\\5&12&15&12&5\\4&9&12&9&4\\2&4&5&4&2\end{pmatrix}.
+\]
+Suma elementów każdej maski to $1$, więc obraz stały się nie zmienia (średnia ważona stałych jest tą samą stałą). Jeśli szum w pikselach jest niezależny o wariancji $\sigma^2$, to po splocie ma wariancję $\sigma^2\sum_{k,l}h(k,l)^2$. Dla $G_3$ daje to $\sqrt{\sum h^2}=0{,}375$, dla $G_5$ około $0{,}233$: odchylenie szumu $20$ spada do około $7{,}5$ i $4{,}6$ (sprawdziliśmy to na samym szumie). Cena: obraz też jest uśredniany, więc krawędzie się rozmywają. Na zdjęciu \kod{camera} ten kompromis sprawia, że $G_5$ usuwa więcej szumu, ale ma \emph{niższy} PSNR niż $G_3$, bo rozmycie szczegółów kosztuje więcej, niż daje dodatkowa redukcja szumu.
+
+\subsection{Filtr medianowy}
+Filtr medianowy zastępuje piksel \emph{medianą} jasności z okna $s\times s$ (tu $s=3$, czyli 9 liczb: po posortowaniu bierzemy piątą). Mediana jest odporna na wartości odstające: dla liczb $1,2,100$ średnia to $34{,}3$, a mediana $2$. Ważniejsza dla nas własność: na idealnym skoku (połowa okna ,,ciemna'', połowa ,,jasna'') mediana wybiera wartość z tej strony, po której jest więcej pikseli okna, więc \textbf{skok pozostaje skokiem}. Filtr Gaussa natomiast zamienia skok w rampę. Mediana nie jest operacją liniową (nie jest splotem). Na szumie gaussowskim filtr medianowy $3\times3$ redukuje szum nieco słabiej niż $G_3$ (na samym szumie o $\sigma=20$ zostaje około $8{,}2$ wobec $7{,}5$).
+
+\subsection{Gradient i maski Sobela}
+Krawędź to miejsce, gdzie jasność szybko się zmienia, czyli gdzie duży jest gradient $\nabla f=(\partial f/\partial x,\ \partial f/\partial y)$. Na siatce pochodną przybliżamy różnicą centralną $f(m,n+1)-f(m,n-1)$ (to $2\,\partial f/\partial x$). Maska Sobela łączy tę różnicę wzdłuż kolumn z wygładzeniem $[1,2,1]$ w poprzek:
+\[
+  S_x=\begin{pmatrix}-1&0&1\\-2&0&2\\-1&0&1\end{pmatrix}=\begin{pmatrix}1\\2\\1\end{pmatrix}\begin{pmatrix}-1&0&1\end{pmatrix},\qquad S_y=S_x^{T}.
+\]
+Stosujemy ją jako \emph{korelację} (maska tak, jak jest zapisana): $g_x(m,n)=\sum_{k,l}S_x(k,l)\,f(m+k,n+l)$. Dla rampy $f(m,n)=n$ każdy z trzech wierszy daje różnicę 2, z wagami $1+2+1=4$, więc $g_x=8$: estymator Sobela to $8$ razy pochodna (stały czynnik nie przeszkadza, bo progi dobieramy do tej skali). Oś $y$ rośnie \emph{w dół}, bo wiersze są numerowane od góry, więc $g_y>0$ oznacza, że obraz jaśnieje w dół.
+
+Długość gradientu $|\nabla f|=\sqrt{g_x^2+g_y^2}$ nie zależy od kierunku krawędzi. Kierunek gradientu (prostopadły do krawędzi) to kąt
+\[
+  \theta=\operatorname{atan2}(-g_y,\,g_x)\in(-180^\circ,180^\circ],
+\]
+z minusem przy $g_y$, żeby kąt rósł przeciwnie do ruchu wskazówek zegara, jak w zwykłym układzie współrzędnych (,,w górę'' to ujemne $y$ w numeracji wierszy).
+
+\subsection{Detektor krawędzi Canny'ego}
+Algorytm ma pięć kroków.
+\begin{enumerate}
+  \item \textbf{Wygładzenie} maską Gaussa $5\times5$: pochodne wzmacniają szum, który dałby fałszywe krawędzie.
+  \item \textbf{Gradient} maskami Sobela: $g_x$, $g_y$, długość $|\nabla f|$.
+  \item \textbf{Kwantyzacja kierunku}: $\theta$ bierzemy modulo $180^\circ$ (kierunki przeciwne są równoważne) i zaokrąglamy do najbliższego z $0^\circ,45^\circ,90^\circ,135^\circ$ (kody 0, 1, 2, 3). Dokładnie: kod $=\operatorname{round}\bigl((\theta \bmod 180^\circ)/45^\circ\bigr) \bmod 4$, więc np. $170^\circ$ daje kod 0.
+  \item \textbf{Tłumienie niemaksymalnych wartości} (\emph{non-maximum suppression}): piksel zostaje tylko wtedy, gdy jego $|\nabla f|$ jest nie mniejsze niż u obu sąsiadów leżących wzdłuż kierunku gradientu (czyli w poprzek krawędzi). Szerokie ,,grzbiety'' długości gradientu stają się liniami grubości jednego piksela. Sąsiedzi dla kodów 0, 1, 2, 3 to przesunięcia (wiersz, kolumna) $\pm(0,1)$, $\pm(-1,1)$, $\pm(-1,0)$, $\pm(-1,-1)$; dla $45^\circ$ ,,w prawo w górę'' oznacza mniejszy numer wiersza.
+  \item \textbf{Progowanie z histerezą} z progami $t_{\text{low}}\le t_{\text{high}}$: piksele z $|\nabla f|>t_{\text{high}}$ to krawędzie pewne; piksele z $|\nabla f|>t_{\text{low}}$ to kandydaci, akceptowani tylko wtedy, gdy są połączeni (przez sąsiadów w otoczeniu 8 pikseli, także kandydatów) z krawędzią pewną. Technicznie: znajdujemy spójne składowe zbioru kandydatów i zostawiamy te składowe, które zawierają choć jeden piksel pewny. Długie krawędzie pozostają ciągłe, a izolowane słabe odpowiedzi (szum, tekstura) znikają.
+\end{enumerate}
+
+\begin{zycie}[: zdjęcie telefonem w ciemności]
+Zdjęcie zrobione telefonem w słabym świetle jest ,,ziarniste'': matryca dodaje do każdego piksela losowy błąd, w dobrym przybliżeniu taki jak \kod{add\_gaussian\_noise}. Odszumianie w telefonie jest kompromisem, który widać w sekcji ,,Gaussian and median filters'': mocniejsze wygładzenie (maska $5\times5$) daje gładszy obraz, ale z rozmytymi szczegółami, i wcale nie musi mieć wyższego PSNR niż słabsze ($3\times3$).
+\end{zycie}
+
+\begin{zycie}[: PSNR jako miara jakości]
+Gdy porównuje się jakość obrazów przetworzonych różnymi metodami (np. różne ustawienia odszumiania), podaje się właśnie PSNR względem obrazu wzorcowego, tak jak w tytułach paneli notebooka. Trzeba jednak pamiętać, że PSNR mierzy tylko średni błąd kwadratowy: w notebooku filtr medianowy ma najniższy PSNR na zdjęciu, choć najlepiej zachowuje ostre krawędzie kwadratu.
+\end{zycie}
+
+\begin{zycie}[: efekt ,,płaskorzeźby'' w edytorze grafiki]
+Panel \kod{gx (left to right)} wygląda jak płaskorzeźba: szare tło (zero), jasne i ciemne obwódki po dwóch stronach każdej pionowej krawędzi. Filtr ,,płaskorzeźba'' (\emph{emboss}) w programach graficznych to właśnie pochodna kierunkowa obrazu wyświetlona z szarym środkiem skali.
+\end{zycie}
+
+\begin{zycie}[: wykrywanie linii pasa ruchu]
+Systemy wspomagania kierowcy szukają krawędzi linii na jezdni w obrazie z kamery. Napotykają ten sam kompromis co sekcja ,,Influence of the thresholds'': przy niskich progach wykrywają też fakturę asfaltu (u nas: trawy), przy wysokich gubią słabe, wytarte linie (u nas: słabsze kontury).
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 1: nagłówek modułu \kod{filters.py}}
+Studenci tworzą plik \kod{src/wavelets\_lab/filters.py}.
+\begin{lstlisting}
+"""Noise, linear smoothing and median filtering of images (week 3)."""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+
+#: Integer 3x3 Gaussian mask from the lecture notes (normalized by 16).
+GAUSS_3X3: FloatArray = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]]) / 16.0
+
+#: Integer 5x5 Gaussian mask from the lecture notes (normalized by 159).
+GAUSS_5X5: FloatArray = (
+    np.array(
+        [
+            [2, 4, 5, 4, 2],
+            [4, 9, 12, 9, 4],
+            [5, 12, 15, 12, 5],
+            [4, 9, 12, 9, 4],
+            [2, 4, 5, 4, 2],
+        ]
+    )
+    / 159.0
+)
+\end{lstlisting}
+Do omówienia: komentarz \kod{\#:} to konwencja dokumentowania stałych modułu (narzędzie Sphinx pokazuje go w dokumentacji). Dzielenie tablicy całkowitej przez \kod{16.0} daje tablicę \kod{float64}. Warto policzyć z grupą: $1+2+1+2+4+2+1+2+1=16$, a suma elementów $G_5$ to $159$.
+
+\subsection{Krok 2: szum i miary jakości}
+\begin{lstlisting}
+def add_gaussian_noise(
+    image: ArrayLike,
+    sigma: float,
+    rng: np.random.Generator | int | None = None,
+) -> FloatArray:
+    """Add white Gaussian noise with standard deviation ``sigma``."""
+    array = np.asarray(image, dtype=np.float64)
+    generator = np.random.default_rng(rng)
+    return array + sigma * generator.standard_normal(array.shape)
+
+
+def mse(reference: ArrayLike, image: ArrayLike) -> float:
+    """Return the mean squared error between two images."""
+    difference = np.asarray(reference, dtype=np.float64) - np.asarray(
+        image, dtype=np.float64
+    )
+    return float(np.mean(difference**2))
+
+
+def psnr(reference: ArrayLike, image: ArrayLike, peak: float = 255.0) -> float:
+    """Return the peak signal-to-noise ratio in decibels."""
+    error = mse(reference, image)
+    if error == 0:
+        return float("inf")
+    return float(10.0 * np.log10(peak**2 / error))
+\end{lstlisting}
+Do omówienia: \kod{np.random.default\_rng(rng)} przyjmuje ziarno (liczbę całkowitą), gotowy generator albo \kod{None} (losowe ziarno z systemu). Ustalone ziarno daje za każdym razem ten sam szum, więc wyniki w notebooku są powtarzalne. \kod{standard\_normal(shape)} losuje tablicę liczb $N(0,1)$, którą mnożymy przez $\sigma$. \kod{float(...)} zamienia skalar NumPy na zwykłą liczbę Pythona. Przypadek $\mathrm{MSE}=0$ obsługujemy osobno, żeby nie dzielić przez zero.
+
+\subsection{Krok 3: notebook, szum gaussowski}
+Pierwsza komórka notebooka:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+
+from wavelets_lab import edges, filters, images
+\end{lstlisting}
+Szum i jeden wiersz obrazu:
+\begin{lstlisting}
+camera = images.load_test_image("camera")
+noisy = filters.add_gaussian_noise(camera, 20.0, rng=0)
+row = 200
+plt.figure(figsize=(10, 3))
+plt.plot(noisy[row], label="noisy", alpha=0.6)
+plt.plot(camera[row], label="clean")
+plt.xlabel("column [pixel]")
+plt.ylabel("intensity")
+plt.title(f"row {row}; PSNR of the noisy image {filters.psnr(camera, noisy):.1f} dB")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Tytuł \kod{row 200; PSNR of the noisy image 22.1 dB}. Półprzezroczysta (\kod{alpha=0.6}) krzywa zaszumiona oscyluje losowo wokół czystego profilu z typowymi odchyleniami rzędu $\pm20$. Profil czysty to ten sam wykres co w tygodniu 1: płaskie odcinki i skoki na krawędziach płaszcza. Odchylenie standardowe różnicy \kod{noisy - camera} wynosi $20{,}02$, a MSE około $401$.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego PSNR wyszedł prawie dokładnie $20\log_{10}(255/20)\approx22{,}1$ dB? (Odpowiedź: MSE to średnia kwadratów szumu, czyli estymator wariancji $\sigma^2=400$; przy $262\,144$ pikselach estymator jest bardzo dokładny.)
+\end{pytanie}
+
+\subsection{Krok 4: splot i filtry w module}
+\begin{lstlisting}
+def convolve2d(image: ArrayLike, kernel: ArrayLike) -> FloatArray:
+    """Convolve an image with a small mask, mirroring the image at the edges."""
+    array = np.asarray(image, dtype=np.float64)
+    mask = np.asarray(kernel, dtype=np.float64)
+    if mask.ndim != 2 or mask.shape[0] % 2 == 0 or mask.shape[1] % 2 == 0:
+        raise ValueError("kernel must be a 2D mask with odd side lengths")
+    pad = (mask.shape[0] // 2, mask.shape[1] // 2)
+    padded = np.pad(array, ((pad[0], pad[0]), (pad[1], pad[1])), mode="symmetric")
+    windows = sliding_window_view(padded, mask.shape)
+    filtered = np.einsum("ijkl,kl->ij", windows, mask[::-1, ::-1])
+    return np.asarray(filtered, dtype=np.float64)
+
+
+def gaussian_filter(image: ArrayLike, size: int = 3) -> FloatArray:
+    """Smooth an image with the 3x3 or 5x5 Gaussian mask of the notes."""
+    masks = {3: GAUSS_3X3, 5: GAUSS_5X5}
+    if size not in masks:
+        raise ValueError("size must be 3 or 5")
+    return convolve2d(image, masks[size])
+
+
+def median_filter(image: ArrayLike, size: int = 3) -> FloatArray:
+    """Replace every pixel by the median of its ``size x size`` neighbourhood."""
+    if size <= 0 or size % 2 == 0:
+        raise ValueError("size must be a positive odd integer")
+    array = np.asarray(image, dtype=np.float64)
+    pad = size // 2
+    padded = np.pad(array, pad, mode="symmetric")
+    windows = sliding_window_view(padded, (size, size))
+    return np.median(windows, axis=(2, 3))
+\end{lstlisting}
+Do omówienia (rysunek na tablicy jest tu bardzo pomocny):
+\begin{itemize}
+  \item Obraz $R\times C$ po dopełnieniu o $p$ wierszy i $q$ kolumn z każdej strony ma kształt $(R+2p)\times(C+2q)$.
+  \item \kod{sliding\_window\_view(padded, (k1, k2))} tworzy \emph{widok} kształtu $(R,C,k_1,k_2)$: \kod{windows[i, j]} to otoczenie $k_1\times k_2$ piksela $(i,j)$ oryginału. Dla obrazu $512\times512$ i maski $5\times5$ kształt to \kod{(512, 512, 5, 5)}. Dane nie są kopiowane, to tylko inny sposób indeksowania tej samej pamięci.
+  \item \kod{np.einsum("ijkl,kl->ij", windows, M)} oblicza $\sum_{k,l}\text{windows}[i,j,k,l]\cdot M[k,l]$ dla każdej pary $(i,j)$: indeksy powtarzające się po lewej, a nieobecne po prawej, są sumowane.
+  \item \kod{mask[::-1, ::-1]} odwraca maskę w obu kierunkach; to jest właśnie różnica między splotem a korelacją. Okno \kod{windows[i, j, k, l]} odpowiada pikselowi przesuniętemu o $(k-p,\,l-q)$, więc bez odwrócenia dostalibyśmy korelację.
+  \item \kod{gaussian\_filter} wybiera maskę ze słownika; \kod{size not in masks} sprawdza klucze. \kod{median\_filter} używa \kod{np.median} po dwóch ostatnich osiach (po oknie).
+\end{itemize}
+\begin{pytanie}
+Co zwróci \kod{convolve2d} dla obrazu, który ma jedną jedynkę w środku i zera wokół, z maską $3\times3$ o elementach $0,\dots,8$ (wierszami)? (Odpowiedź: w otoczeniu jedynki pojawi się sama maska, nieodwrócona: $\begin{smallmatrix}0&1&2\\3&4&5\\6&7&8\end{smallmatrix}$. Splot z impulsem jednostkowym daje maskę; to sprawdzian, że odwrócenie jest wykonane poprawnie.)
+\end{pytanie}
+
+\subsection{Krok 5: obraz testowy z krawędziami}
+\begin{lstlisting}
+def two_level_image(
+    shape: tuple[int, int] = (256, 256), low: float = 80.0, high: float = 180.0
+) -> FloatArray:
+    """Build a test image: a bright square on a dark background."""
+    image = np.full(shape, low, dtype=np.float64)
+    rows, cols = shape
+    image[rows // 4 : 3 * rows // 4, cols // 4 : 3 * cols // 4] = high
+    return image
+\end{lstlisting}
+Do omówienia: \kod{np.full} tworzy tablicę wypełnioną jedną wartością; przypisanie do wycinka zmienia blok pikseli. Dla $256\times256$ kwadrat to wiersze i kolumny $64,\dots,191$, więc skoki jasności są między kolumnami 63 i 64 oraz 191 i 192. Operator \kod{//} to dzielenie całkowite.
+
+\subsection{Krok 6: notebook, filtry Gaussa i mediana na zdjęciu}
+\begin{lstlisting}
+results = {
+    "noisy": noisy,
+    "Gauss 3x3": filters.gaussian_filter(noisy, 3),
+    "Gauss 5x5": filters.gaussian_filter(noisy, 5),
+    "median 3x3": filters.median_filter(noisy, 3),
+}
+fig, axes = plt.subplots(1, 4, figsize=(20, 5))
+for ax, (title, image) in zip(axes, results.items(), strict=True):
+    images.show_image(image, f"{title}: {filters.psnr(camera, image):.1f} dB", ax=ax)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Cztery panele z tytułami: \kod{noisy: 22.1 dB}, \kod{Gauss 3x3: 28.0 dB}, \kod{Gauss 5x5: 27.5 dB}, \kod{median 3x3: 26.9 dB} (czcionka Matplotlib może wyświetlić ,,3x3'' jako ,,3×3''). Wszystkie filtry podnoszą PSNR o 5--6 dB. Obraz po $G_5$ jest najgładszy, ale wyraźnie miększy (rozmyte budynki w tle, statyw); po medianie zostaje drobne ziarno, ale kontury są ostre. Wyświetlamy w skali stałej, więc wartości zaszumione spoza $[0,255]$ są pokazane jako czerń lub biel.
+\end{oczekiwane}
+\begin{pytanie}
+Maska $5\times5$ usuwa więcej szumu niż $3\times3$ (zostaje około $4{,}6$ zamiast $7{,}5$ z odchylenia 20). Dlaczego więc jej PSNR jest niższy? (Odpowiedź: MSE to suma wkładu szumu i wkładu rozmycia obrazu; maska $5\times5$ bardziej rozmywa krawędzie i drobne szczegóły, a ten błąd przeważa nad zyskiem z redukcji szumu.)
+\end{pytanie}
+
+\subsection{Krok 7: notebook, Gauss a mediana na krawędzi}
+\begin{lstlisting}
+clean = filters.two_level_image()
+noisy_square = filters.add_gaussian_noise(clean, 5.0, rng=1)
+row = clean.shape[0] // 2
+fig, axes = plt.subplots(1, 2, figsize=(14, 4))
+for ax in axes:
+    ax.plot(noisy_square[row], label="noisy", alpha=0.5)
+    ax.plot(filters.gaussian_filter(noisy_square, 5)[row], label="Gauss 5x5")
+    ax.plot(filters.median_filter(noisy_square, 3)[row], label="median 3x3")
+    ax.set_xlabel("column [pixel]")
+    ax.set_ylabel("intensity")
+    ax.legend()
+axes[0].set_title("whole row")
+axes[1].set_title("zoom on the left edge")
+axes[1].set_xlim(40, 90)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Lewy panel: cały wiersz 128, sygnał prostokątny $80\to180\to80$ ze skokami w kolumnach 64 i 192. Prawy panel (kolumny 40--90): krzywa zaszumiona drga o kilka jednostek; Gauss $5\times5$ zamienia skok w rampę szerokości kilku pikseli (na obrazie bez szumu: $80$, $90{,}7$, $114{,}6$, $145{,}4$, $169{,}3$, $180$ w kolumnach 61--66); mediana skacze z około $85$ do około $182$ między kolumnami 63 i 64, czyli zachowuje skok. Na płaskich odcinkach obie krzywe są dużo spokojniejsze niż szum (odchylenie około $1{,}2$ dla Gaussa i $1{,}7$ dla mediany wobec około $4{,}9$ przed filtrowaniem, na kolumnach 5--54).
+\end{oczekiwane}
+\begin{pytanie}
+Jak zachowa się mediana $3\times3$ w \emph{narożniku} kwadratu? (Odpowiedź: w oknie narożnego piksela kwadratu tylko 4 z 9 pikseli są jasne, więc mediana wybierze tło: narożnik zostanie lekko ,,zaokrąglony''. Mediana zachowuje proste krawędzie, ale nie ostre rogi.)
+\end{pytanie}
+
+\subsection{Krok 8: nagłówek modułu \kod{edges.py} i gradient}
+\begin{lstlisting}
+"""Gradient masks and the Canny edge detector (week 3)."""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from scipy import ndimage
+
+from wavelets_lab.filters import convolve2d, gaussian_filter
+
+FloatArray = NDArray[np.float64]
+BoolArray = NDArray[np.bool_]
+
+#: Sobel mask estimating the derivative along columns (x direction).
+SOBEL_X: FloatArray = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=float)
+
+#: Sobel mask estimating the derivative along rows (y direction).
+SOBEL_Y: FloatArray = SOBEL_X.T.copy()
+
+#: Pixel offsets ``(d_row, d_col)`` of the neighbours along each direction:
+#: 0 degrees, 45 degrees, 90 degrees and 135 degrees.
+_NEIGHBOURS = ((0, 1), (-1, 1), (-1, 0), (-1, -1))
+
+
+def gradient(image: ArrayLike) -> tuple[FloatArray, FloatArray]:
+    """Estimate the image gradient with the Sobel masks."""
+    # convolve2d flips the mask, so pass flipped masks to obtain correlation.
+    gx = convolve2d(image, SOBEL_X[::-1, ::-1])
+    gy = convolve2d(image, SOBEL_Y[::-1, ::-1])
+    return gx, gy
+
+
+def gradient_magnitude(gx: ArrayLike, gy: ArrayLike) -> FloatArray:
+    """Return the Euclidean length of the gradient."""
+    magnitude = np.hypot(np.asarray(gx, dtype=float), np.asarray(gy, dtype=float))
+    return np.asarray(magnitude, dtype=np.float64)
+\end{lstlisting}
+Do omówienia: moduł \kod{edges} \emph{importuje} splot i filtr Gaussa z \kod{filters}, nie kopiuje ich. \kod{SOBEL\_X.T.copy()}: transpozycja jest widokiem, \kod{.copy()} robi z niej niezależną tablicę. Podwójne odwrócenie (raz tutaj, raz w \kod{convolve2d}) daje korelację, czyli maskę zastosowaną dokładnie tak, jak jest zapisana: wtedy $g_x>0$ oznacza wzrost jasności w prawo. \kod{np.hypot(a, b)} liczy $\sqrt{a^2+b^2}$ bez przepełnienia dla dużych liczb.
+
+\begin{pytanie}
+Ile wyniesie $g_x$ dla obrazu $f(m,n)=n$ i jaki znak miałoby $g_x$, gdyby zapomnieć o \kod{[::-1, ::-1]}? (Odpowiedź: $8$ we wnętrzu obrazu; bez odwrócenia $-8$, bo splot z $S_x$ to korelacja z maską odwróconą, czyli z $-S_x$.)
+\end{pytanie}
+
+\subsection{Krok 9: notebook, gradient zdjęcia}
+\begin{lstlisting}
+smoothed = filters.gaussian_filter(camera, 5)
+gx, gy = edges.gradient(smoothed)
+magnitude = edges.gradient_magnitude(gx, gy)
+fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+images.show_image(gx, "gx (left to right)", ax=axes[0], scaled=True)
+images.show_image(gy, "gy (top to bottom)", ax=axes[1], scaled=True)
+images.show_image(magnitude, "gradient magnitude", ax=axes[2], scaled=True)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+$g_x$ i $g_y$ przyjmują wartości ujemne i dodatnie (w naszym przebiegu $g_x\in[-455;442]$, $g_y\in[-381;379]$), dlatego używamy \kod{scaled=True}; tło jest jednolicie szare (wartości bliskie 0). Na $g_x$ widać pionowe krawędzie (nogi statywu, lewy brzeg płaszcza, wieża w tle) jako jasne lub ciemne linie, zależnie od tego, czy jasność rośnie, czy maleje w prawo; poziome krawędzie (linia horyzontu) prawie znikają. Na $g_y$ odwrotnie: wyraźny horyzont, słabe nogi statywu. Długość gradientu jest nieujemna: czarne tło, jasne kontury we wszystkich kierunkach; trawa daje słabą, drobną teksturę.
+\end{oczekiwane}
+
+\subsection{Krok 10: kwantyzacja kierunku, tłumienie niemaksymalnych wartości, histereza}
+\begin{lstlisting}
+def quantize_direction(gx: ArrayLike, gy: ArrayLike) -> NDArray[np.int_]:
+    """Quantize the gradient direction to one of four directions."""
+    angle = np.degrees(np.arctan2(-np.asarray(gy), np.asarray(gx))) % 180.0
+    return np.asarray(np.rint(angle / 45.0).astype(int) % 4)
+
+
+def non_maximum_suppression(magnitude: ArrayLike, direction: ArrayLike) -> FloatArray:
+    """Keep only pixels that are local maxima along the gradient direction."""
+    mag = np.asarray(magnitude, dtype=np.float64)
+    dirs = np.asarray(direction)
+    padded = np.pad(mag, 1, mode="constant")
+    rows, cols = mag.shape
+    result = np.zeros_like(mag)
+    for index, (d_row, d_col) in enumerate(_NEIGHBOURS):
+        forward = padded[1 + d_row : 1 + d_row + rows, 1 + d_col : 1 + d_col + cols]
+        backward = padded[1 - d_row : 1 - d_row + rows, 1 - d_col : 1 - d_col + cols]
+        keep = (dirs == index) & (mag >= forward) & (mag >= backward)
+        result[keep] = mag[keep]
+    return result
+
+
+def hysteresis_threshold(image: ArrayLike, low: float, high: float) -> BoolArray:
+    """Two-threshold hysteresis: grow strong edges along weak ones."""
+    if low > high:
+        raise ValueError("low must not exceed high")
+    values = np.asarray(image, dtype=np.float64)
+    weak = values > low
+    labels, count = ndimage.label(weak, structure=np.ones((3, 3)))
+    if count == 0:
+        return np.zeros(values.shape, dtype=bool)
+    strong_labels = np.unique(labels[values > high])
+    strong_labels = strong_labels[strong_labels > 0]
+    return np.isin(labels, strong_labels)
+
+
+def canny(
+    image: ArrayLike,
+    low: float = 20.0,
+    high: float = 50.0,
+    smoothing: int = 5,
+) -> BoolArray:
+    """Detect edges with the Canny algorithm."""
+    smoothed = gaussian_filter(image, size=smoothing)
+    gx, gy = gradient(smoothed)
+    thin = non_maximum_suppression(
+        gradient_magnitude(gx, gy), quantize_direction(gx, gy)
+    )
+    return hysteresis_threshold(thin, low, high)
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item \kod{quantize\_direction}: \kod{\% 180.0} sprowadza kąt do $[0,180)$, dzielenie przez 45 i zaokrąglenie daje $0,\dots,4$, a \kod{\% 4} utożsamia $180^\circ$ z $0^\circ$. Sprawdzenie na tablicy: gradient $(g_x,g_y)=(1,0)$ (jaśnieje w prawo) daje kod 0; $(1,-1)$ (jaśnieje w prawo w górę) daje kod 1; $(0,-1)$ daje kod 2; $(1,1)$ (jaśnieje w prawo w dół) daje kod 3.
+  \item \kod{non\_maximum\_suppression}: zamiast pętli po pikselach mamy pętlę po \emph{czterech kierunkach}. Dopełnienie zerami o jeden piksel pozwala wziąć sąsiada ,,z przodu'' każdego piksela jako przesunięty wycinek tablicy \kod{padded}; sąsiad ,,z tyłu'' to wycinek przesunięty przeciwnie. Wyrażenie \kod{keep} to iloczyn logiczny trzech tablic logicznych (operator \kod{\&}, nie \kod{and}). \kod{result[keep] = mag[keep]} kopiuje wartości tylko w wybranych pikselach.
+  \item \kod{hysteresis\_threshold}: \kod{ndimage.label} numeruje spójne składowe zbioru \kod{weak}; macierz jedynek $3\times3$ jako \kod{structure} oznacza spójność przez 8 sąsiadów (także po przekątnej). \kod{labels[values > high]} to numery składowych zawierających piksele pewne; usuwamy numer 0 (tło). \kod{np.isin} zaznacza wszystkie piksele należące do tych składowych. Notatki do wykładu opisują ,,rozrastanie'' krawędzi krok po kroku; etykietowanie składowych realizuje tę samą ideę w kilku zwektoryzowanych liniach.
+  \item \kod{canny} to tylko złożenie poprzednich funkcji, w kolejności z teorii.
+\end{itemize}
+
+\subsection{Krok 11: notebook, Canny krok po kroku}
+\begin{lstlisting}
+thin = edges.non_maximum_suppression(magnitude, edges.quantize_direction(gx, gy))
+edge_map = edges.canny(camera, 20, 50)
+fig, axes = plt.subplots(1, 2, figsize=(12, 6))
+images.show_image(thin, "after non-maximum suppression", ax=axes[0], scaled=True)
+images.show_image(edge_map, "Canny edges (thresholds 20, 50)", ax=axes[1], scaled=True)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Lewy panel: cienkie (jednopikselowe) linie wzdłuż wszystkich konturów, o różnej jasności; w trawie gęsta sieć słabych, krótkich kresek. Niezerowych pikseli jest $68\,358$ (ok.~26\% obrazu), więc samo ścienianie nie wystarcza. Prawy panel: mapa logiczna (białe = krawędź) z ciągłymi konturami fotografa, aparatu, statywu i budynków; w trawie zostają fragmenty tekstury połączone z silniejszymi odpowiedziami. Mapa logiczna jest przez \kod{show\_image} zamieniana na liczby $0/1$, dlatego \kod{scaled=True} jest tu konieczne (w skali stałej $1$ byłoby prawie czarne).
+\end{oczekiwane}
+
+\subsection{Krok 12: notebook, wpływ progów}
+\begin{lstlisting}
+fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+for ax, (low, high) in zip(axes, [(5, 15), (20, 50), (50, 120)], strict=True):
+    edge_map = edges.canny(camera, low, high)
+    images.show_image(
+        edge_map, f"low {low}, high {high}: {edge_map.sum()} pixels", ax=ax, scaled=True
+    )
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Tytuły: \kod{low 5, high 15: 40233 pixels}, \kod{low 20, high 50: 21821 pixels}, \kod{low 50, high 120: 7272 pixels}. Przy najniższych progach dolna połowa obrazu jest wypełniona krawędziami tekstury trawy, a twarz i płaszcz pocięte są wieloma liniami. Przy najwyższych zostają tylko najsilniejsze kontury: sylwetka fotografa, statyw, linia horyzontu i budynki. \kod{edge\_map.sum()} liczy piksele krawędzi, bo \kod{True} liczy się jako 1.
+\end{oczekiwane}
+\begin{pytanie}
+Co się stanie, jeśli ustawimy \kod{low = high = 50}? (Odpowiedź: histereza przestaje działać: kandydatami są tylko piksele pewne, więc krawędź jest zbiorem pikseli z $|\nabla f|>50$ po ścienianiu; słabsze fragmenty długich konturów znikają i kontury stają się przerywane.)
+\end{pytanie}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice i operacje zwektoryzowane (opisane w tygodniu 1). Nowe w tym tygodniu: generator liczb losowych \kod{numpy.random.Generator}, widoki okien \kod{sliding\_window\_view}, sumowanie indeksowe \kod{einsum}, funkcje trygonometryczne.
+  \item[SciPy (\kod{from scipy import ndimage})] Biblioteka obliczeń naukowych zbudowana na NumPy. Moduł \kod{scipy.ndimage} zawiera operacje na obrazach wielowymiarowych; używamy z niego tylko \kod{ndimage.label} (etykietowanie spójnych składowych).
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy (opisane w tygodniu 1).
+  \item[\kod{wavelets\_lab.filters}] Nowy moduł kursu (plik \kod{src/wavelets\_lab/filters.py}): szum, splot, filtry Gaussa i medianowy, obraz testowy, MSE i PSNR. W pliku jest też funkcja \kod{gaussian\_kernel(size, sigma)}, której ten notebook nie używa.
+  \item[\kod{wavelets\_lab.edges}] Nowy moduł kursu (plik \kod{src/wavelets\_lab/edges.py}): gradient i detektor Canny'ego. Importuje \kod{convolve2d} i \kod{gaussian\_filter} z \kod{filters}.
+  \item[\kod{wavelets\_lab.images}] Moduł z tygodni 1--2; tu tylko wczytywanie i wyświetlanie obrazów.
+\end{description}
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.images} (przypomnienie)}
+\funkcja{load\_test\_image(name="camera") -> FloatArray}{wavelets\_lab.images (opisane w tygodniu 1)}
+Wczytuje obraz testowy z \kod{skimage.data} i zamienia go przez \kod{to\_float} na \kod{float64} na skali $[0,255]$. Tu: \kod{camera}, $512\times512$.
+
+\funkcja{show\_image(image, title=None, ax=None, scaled=False, xlabel="column [pixel]", ylabel="row [pixel]") -> Axes}{wavelets\_lab.images (opisane w tygodniu 1)}
+Wyświetla obraz z mapą 256 odcieni szarości i podpisanymi osiami. \kod{scaled=False}: skala stała $[0,255]$ (obrazy zaszumione i przefiltrowane; wartości spoza zakresu wyświetlają się jako czerń lub biel). \kod{scaled=True}: skala od minimum do maksimum danych; konieczna dla $g_x$, $g_y$ (wartości ujemne), długości gradientu (wartości do ok.~495) i map logicznych. Wejście zamienia na \kod{float64} przez \kod{np.asarray}, więc tablica logiczna staje się tablicą $0/1$.
+
+\funkcja{to\_float(image), to\_uint8(image)}{wavelets\_lab.images (opisane w tygodniu 1)}
+Pomocnicze konwersje typów: do \kod{float64} na $[0,255]$ (używana przez \kod{load\_test\_image}) i do bajtów z zaokrągleniem i obcięciem (używana przez \kod{show\_image} tylko dla obrazów kolorowych, więc nie w tym notebooku).
+
+\subsection{Moduł \kod{wavelets\_lab.filters}}
+\funkcja{GAUSS\_3X3, GAUSS\_5X5}{wavelets\_lab.filters (stałe)}
+Maski Gaussa z notatek do wykładu jako tablice \kod{float64} kształtu $(3,3)$ i $(5,5)$, znormalizowane do sumy 1 (dzielnik 16 i 159). Symetryczne względem obu osi, więc odwrócenie w splocie ich nie zmienia.
+
+\funkcja{add\_gaussian\_noise(image, sigma, rng=None) -> FloatArray}{wavelets\_lab.filters}
+Dodaje do każdego piksela niezależną liczbę z rozkładu $N(0,\sigma^2)$. \textbf{Parametry:} \kod{image} -- obraz; \kod{sigma} -- odchylenie standardowe w jednostkach jasności (20 dla zdjęcia, 5 dla kwadratu); \kod{rng} -- ziarno (\kod{int}), gotowy obiekt \kod{np.random.Generator} albo \kod{None} (inne wyniki przy każdym uruchomieniu). \textbf{Wynik:} nowa tablica \kod{float64} tego samego kształtu, \emph{nieobcięta} do $[0,255]$. \textbf{Pułapki:} dwa wywołania z tym samym ziarnem dają ten sam szum (to zaleta przy powtarzalności, ale wada, gdy chcemy dwóch niezależnych realizacji).
+
+\funkcja{convolve2d(image, kernel) -> FloatArray}{wavelets\_lab.filters (używana wewnętrznie)}
+Splot dwuwymiarowy z przedłużeniem lustrzanym. \textbf{Parametry:} \kod{image} -- obraz 2D kształtu $(R,C)$; \kod{kernel} -- maska 2D o nieparzystych bokach $(k_1,k_2)$. \textbf{Wynik:} \kod{float64} kształtu $(R,C)$. \textbf{Wyjątki:} \kod{ValueError}, gdy maska nie jest dwuwymiarowa lub ma parzysty bok (wtedy nie ma ,,środka''). \textbf{Pułapki:} to jest prawdziwy splot (maska odwrócona); dla masek niesymetrycznych, jak Sobel, wynik ma przeciwny znak niż korelacja. Obraz kolorowy (3D) nie zadziała.
+
+\funkcja{gaussian\_filter(image, size=3) -> FloatArray}{wavelets\_lab.filters}
+Wygładzenie maską \kod{GAUSS\_3X3} (\kod{size=3}, domyślnie) lub \kod{GAUSS\_5X5} (\kod{size=5}). \textbf{Wynik:} \kod{float64} tego samego kształtu. \textbf{Wyjątki:} \kod{ValueError("size must be 3 or 5")} dla innych rozmiarów. Większa maska mocniej redukuje szum i mocniej rozmywa krawędzie.
+
+\funkcja{median\_filter(image, size=3) -> FloatArray}{wavelets\_lab.filters}
+Mediana z okna $\text{size}\times\text{size}$ wokół każdego piksela, z przedłużeniem lustrzanym. \textbf{Parametry:} \kod{size} -- dodatnia liczba nieparzysta (domyślnie 3). \textbf{Wynik:} \kod{float64} tego samego kształtu. \textbf{Wyjątki:} \kod{ValueError} dla rozmiaru parzystego lub niedodatniego. \textbf{Pułapki:} filtr nieliniowy, nie da się go zapisać jako splotu; dla dużych okien jest wolniejszy niż filtr Gaussa (sortowanie zamiast sumy ważonej).
+
+\funkcja{two\_level\_image(shape=(256, 256), low=80.0, high=180.0) -> FloatArray}{wavelets\_lab.filters}
+Syntetyczny obraz: tło o jasności \kod{low} i kwadrat o jasności \kod{high} zajmujący środkową połowę w każdym kierunku (dla domyślnego kształtu wiersze i kolumny 64--191). Ostre krawędzie pozwalają porównać filtry.
+
+\funkcja{mse(reference, image) -> float}{wavelets\_lab.filters (używana wewnętrznie)}
+Średnia kwadratów różnic dwóch obrazów tego samego kształtu. Zwraca zwykłą liczbę Pythona (\kod{float}). Kolejność argumentów nie ma znaczenia.
+
+\funkcja{psnr(reference, image, peak=255.0) -> float}{wavelets\_lab.filters}
+$10\log_{10}(\text{peak}^2/\mathrm{MSE})$ w decybelach. \textbf{Parametry:} \kod{reference} -- obraz czysty; \kod{image} -- obraz oceniany; \kod{peak} -- największa możliwa jasność (255 w konwencji kursu; dla obrazów na $[0,1]$ trzeba podać 1). \textbf{Wynik:} \kod{float}; \kod{inf} dla identycznych obrazów. \textbf{Pułapki:} PSNR mierzy tylko średni błąd kwadratowy, nie ostrość krawędzi.
+
+\subsection{Moduł \kod{wavelets\_lab.edges}}
+\funkcja{SOBEL\_X, SOBEL\_Y, \_NEIGHBOURS}{wavelets\_lab.edges (stałe)}
+Maski Sobela $3\times3$ (\kod{SOBEL\_Y} to transpozycja \kod{SOBEL\_X}) oraz krotka przesunięć \kod{(d\_row, d\_col)} sąsiada ,,z przodu'' dla kierunków $0^\circ$, $45^\circ$, $90^\circ$, $135^\circ$: \kod{(0, 1)}, \kod{(-1, 1)}, \kod{(-1, 0)}, \kod{(-1, -1)}. Notatki do wykładu nazywają takie maski maskami typu Prewitta; maska Sobela dodatkowo waży środkowy wiersz przez 2.
+
+\funkcja{gradient(image) -> tuple[FloatArray, FloatArray]}{wavelets\_lab.edges}
+Zwraca parę \kod{(gx, gy)}: estymatory pochodnych w prawo (wzdłuż kolumn) i w dół (wzdłuż wierszy), z korelacji z maskami Sobela. Obie tablice \kod{float64} kształtu obrazu. Dla rampy $f(m,n)=n$: $g_x=8$, $g_y=0$ we wnętrzu; na brzegu (przedłużenie lustrzane) $g_x=4$. \textbf{Pułapki:} różniczkowanie wzmacnia szum, dlatego w notebooku obraz jest najpierw wygładzany.
+
+\funkcja{gradient\_magnitude(gx, gy) -> FloatArray}{wavelets\_lab.edges}
+Długość gradientu $\sqrt{g_x^2+g_y^2}$ liczona przez \kod{np.hypot}. Nieujemna; duża na krawędziach niezależnie od ich kierunku.
+
+\funkcja{quantize\_direction(gx, gy) -> NDArray[np.int\_]}{wavelets\_lab.edges}
+Kierunek gradientu zaokrąglony do jednego z czterech: kod 0 ($0^\circ$, gradient poziomy, czyli krawędź pionowa), 1 ($45^\circ$), 2 ($90^\circ$, krawędź pozioma), 3 ($135^\circ$). Kierunki różniące się o $180^\circ$ dają ten sam kod. \textbf{Wynik:} tablica liczb całkowitych kształtu obrazu. Dla piksela z $g_x=g_y=0$ \kod{arctan2(0, 0)} daje $0$, więc kod 0 (bez znaczenia, bo długość gradientu jest tam zerowa).
+
+\funkcja{non\_maximum\_suppression(magnitude, direction) -> FloatArray}{wavelets\_lab.edges}
+Zostawia długość gradientu tylko w pikselach będących lokalnymi maksimami wzdłuż kierunku gradientu (porównanie z dwoma sąsiadami, warunek \kod{>=}), w pozostałych wpisuje 0. Poza obrazem przyjmuje się zera (\kod{mode="constant"}). \textbf{Parametry:} \kod{magnitude} -- długość gradientu; \kod{direction} -- kody z \kod{quantize\_direction}, tego samego kształtu. \textbf{Wynik:} \kod{float64}. \textbf{Pułapki:} warunek nieostry \kod{>=} sprawia, że przy dwóch równych sąsiednich wartościach (idealnie symetryczna krawędź) mogą zostać oba piksele, więc krawędź bywa miejscami grubości dwóch pikseli.
+
+\funkcja{hysteresis\_threshold(image, low, high) -> BoolArray}{wavelets\_lab.edges (używana wewnętrznie)}
+Progowanie z histerezą: zwraca tablicę logiczną, w której \kod{True} mają wszystkie piksele spójnych (8-sąsiedztwo) składowych zbioru $\{\text{image}>\text{low}\}$ zawierających choć jeden piksel $>\text{high}$. \textbf{Wyjątki:} \kod{ValueError("low must not exceed high")}, gdy $\text{low}>\text{high}$. Gdy brak kandydatów, zwraca tablicę samych \kod{False}. Przykład: dla wiersza $[0,30,60,30,0,30]$ i progów $(20,50)$ wynik to $[F,T,T,T,F,F]$: ostatnie $30$ nie jest połączone z wartością $60$.
+
+\funkcja{canny(image, low=20.0, high=50.0, smoothing=5) -> BoolArray}{wavelets\_lab.edges}
+Pełny detektor Canny'ego, złożenie kolejno: \kod{gaussian\_filter(image, size=smoothing)}, \kod{gradient}, \kod{gradient\_magnitude} i \kod{quantize\_direction}, następnie tłumienie niemaksymalnych wartości (\kod{non\_maximum\_suppression}) i na końcu \kod{hysteresis\_threshold}. Na obrazie na $[0,1]$ długość gradientu Sobela nie przekracza $4\sqrt2\approx5{,}7$. \textbf{Parametry:} \kod{low}, \kod{high} -- progi dla długości gradientu w skali Sobela (czyli około 8 razy pochodna, dla obrazu na $[0,255]$); \kod{smoothing} -- 3 lub 5. \textbf{Wynik:} mapa logiczna kształtu obrazu. \textbf{Pułapki:} progi zależą od skali obrazu; obraz na $[0,1]$ z progami $(20,50)$ nie dałby żadnej krawędzi.
+
+\subsection{NumPy}
+\funkcja{np.random.default\_rng(seed=None)}{NumPy, moduł numpy.random}
+Tworzy generator liczb losowych (obiekt klasy \kod{numpy.random.Generator}). Argument: liczba całkowita (ziarno: ten sam ciąg liczb przy każdym uruchomieniu), istniejący \kod{Generator} (zwracany bez zmian) lub \kod{None} (ziarno z systemu operacyjnego). Zalecany następca starego interfejsu \kod{np.random.seed}/\kod{np.random.randn}.
+
+\funkcja{Generator.standard\_normal(size)}{numpy.random.Generator}
+Tablica o kształcie \kod{size} niezależnych liczb z rozkładu normalnego $N(0,1)$. Rozkład $N(0,\sigma^2)$ otrzymujemy mnożąc przez $\sigma$.
+
+\funkcja{np.pad(array, pad\_width, mode)}{NumPy}
+Dopełnia tablicę na brzegach. \kod{pad\_width}: jedna liczba (tyle samo z każdej strony każdej osi, jak \kod{np.pad(mag, 1, ...)}) lub krotka par \kod{((przed0, po0), (przed1, po1))}. \kod{mode="symmetric"}: odbicie lustrzane z powtórzeniem piksela brzegowego (\kod{[1, 2, 3]} z dopełnieniem 2 daje \kod{[2, 1, 1, 2, 3, 3, 2]}); \kod{mode="constant"}: zera (domyślna stała). Uwaga: \kod{mode="reflect"} to odbicie \emph{bez} powtórzenia brzegu.
+
+\funkcja{sliding\_window\_view(x, window\_shape)}{numpy.lib.stride\_tricks}
+Zwraca \emph{widok} wszystkich okien kształtu \kod{window\_shape} przesuwanych o jeden piksel: dla tablicy $(R+k_1-1)\times(C+k_2-1)$ i okna $(k_1,k_2)$ wynik ma kształt $(R,C,k_1,k_2)$. Nie kopiuje danych (jest tylko innym sposobem indeksowania pamięci), więc jest szybki, ale wyniku nie należy modyfikować (widok jest tylko do odczytu).
+
+\funkcja{np.einsum(subscripts, *operands)}{NumPy}
+Sumowanie Einsteina: napis \kod{"ijkl,kl->ij"} opisuje indeksy operandów i wyniku; indeksy obecne po lewej, a nieobecne po prawej (\kod{k}, \kod{l}) są sumowane. Tu: dla każdego piksela $(i,j)$ suma iloczynów okna i maski. To samo co \kod{(windows * M).sum(axis=(2, 3))}, ale bez tworzenia dużej tablicy pośredniej.
+
+\funkcja{a[::-1, ::-1]}{indeksowanie ndarray}
+Wycinek z krokiem $-1$ w obu osiach: tablica odwrócona o $180^\circ$ (widok).
+
+\funkcja{np.median(a, axis=None)}{NumPy}
+Mediana elementów; \kod{axis=(2, 3)} liczy ją po dwóch ostatnich osiach osobno dla każdego $(i,j)$. Dla parzystej liczby elementów to średnia dwóch środkowych (u nas okna mają 9 lub 25 elementów, więc mediana jest jednym z nich).
+
+\funkcja{np.full(shape, fill\_value, dtype)}{NumPy}
+Nowa tablica kształtu \kod{shape} wypełniona wartością \kod{fill\_value}.
+
+\funkcja{a[r0:r1, c0:c1] = v}{przypisanie do wycinka}
+Zmienia w miejscu blok elementów (wiersze $r_0,\dots,r_1-1$, kolumny $c_0,\dots,c_1-1$).
+
+\funkcja{np.mean(a), np.log10(x)}{NumPy}
+Średnia arytmetyczna wszystkich elementów; logarytm dziesiętny.
+
+\funkcja{np.hypot(a, b)}{NumPy}
+$\sqrt{a^2+b^2}$ element po elemencie, liczone tak, by uniknąć przepełnienia przy podnoszeniu do kwadratu.
+
+\funkcja{np.arctan2(y, x)}{NumPy}
+Kąt (w radianach, z przedziału $(-\pi,\pi]$) wektora $(x,y)$, poprawny we wszystkich ćwiartkach, w przeciwieństwie do $\arctan(y/x)$. Uwaga na kolejność argumentów: najpierw $y$.
+
+\funkcja{np.degrees(x)}{NumPy}
+Zamiana radianów na stopnie.
+
+\funkcja{a \% m}{operator modulo (NumPy)}
+Reszta z dzielenia element po elemencie; dla liczb zmiennoprzecinkowych i ujemnych wynik ma znak dzielnika, więc \kod{-45.0 \% 180.0} daje \kod{135.0}.
+
+\funkcja{np.rint(x), a.astype(int)}{NumPy (opisane w tygodniu 1)}
+Zaokrąglenie do najbliższej liczby całkowitej (połówki do parzystej) i rzutowanie na typ całkowity.
+
+\funkcja{np.zeros\_like(a), np.zeros(shape, dtype=bool)}{NumPy}
+Tablica zer o kształcie i typie \kod{a}; tablica zer (tu: \kod{False}) o podanym kształcie i typie.
+
+\funkcja{a \& b, a == k, a >= b}{operatory na tablicach}
+Porównania dają tablice logiczne; \kod{\&} to iloczyn logiczny element po elemencie. Nawiasy wokół porównań są konieczne, bo \kod{\&} ma wyższy priorytet niż porównania. Słowo kluczowe \kod{and} nie działa na tablicach (zgłasza błąd o niejednoznacznej wartości logicznej).
+
+\funkcja{result[keep] = mag[keep]}{indeksowanie maską logiczną}
+Wybiera elementy, dla których \kod{keep} jest \kod{True}; po lewej stronie przypisania zmienia tylko te elementy.
+
+\funkcja{np.unique(a)}{NumPy}
+Posortowane, niepowtarzające się wartości tablicy (tu: numery składowych z pikselami pewnymi).
+
+\funkcja{np.isin(element, test\_elements)}{NumPy}
+Tablica logiczna kształtu \kod{element}: \kod{True} tam, gdzie wartość występuje w \kod{test\_elements}.
+
+\funkcja{np.ones((3, 3))}{NumPy}
+Macierz jedynek; jako \kod{structure} w \kod{ndimage.label} oznacza 8-sąsiedztwo.
+
+\funkcja{a.T.copy(), a.sum()}{metody i atrybuty ndarray}
+Transpozycja z kopią danych; suma wszystkich elementów (dla tablicy logicznej: liczba wartości \kod{True}).
+
+\subsection{SciPy}
+\funkcja{ndimage.label(input, structure=None) -> (labels, num\_features)}{scipy.ndimage}
+Etykietuje spójne składowe niezerowych (prawdziwych) elementów \kod{input}. Zwraca parę: tablicę całkowitą \kod{labels} tego samego kształtu (0 = tło, $1,\dots,n$ = numer składowej) i liczbę składowych $n$. \kod{structure} określa, którzy sąsiedzi są połączeni: domyślnie tylko 4 sąsiedzi (bez przekątnych), \kod{np.ones((3, 3))} daje 8 sąsiadów. Przykład: dwa piksele stykające się tylko rogiem to jedna składowa przy 8-sąsiedztwie i dwie przy 4-sąsiedztwie.
+
+\subsection{Matplotlib}
+\funkcja{plt.plot(y, label=..., alpha=...), ax.plot(...)}{matplotlib}
+Krzywa przez punkty $(i,y_i)$; \kod{alpha} w $[0,1]$ to nieprzezroczystość (0,6 lub 0,5: krzywa zaszumiona jest półprzezroczysta, żeby nie zasłaniała pozostałych).
+
+\funkcja{ax.set\_xlim(left, right)}{matplotlib.axes.Axes}
+Ogranicza widoczny zakres osi poziomej (tu kolumny 40--90, ,,zoom'' na lewą krawędź kwadratu). Nie zmienia danych.
+
+\funkcja{plt.title, plt.xlabel, plt.ylabel, plt.legend, plt.figure}{matplotlib.pyplot (opisane w tygodniach 1--2)}
+Tytuł, podpisy osi i legenda bieżącego panelu; nowa figura o rozmiarze \kod{figsize}.
+
+\funkcja{plt.subplots, ax.set\_title, ax.set\_xlabel, ax.set\_ylabel, ax.legend, plt.tight\_layout, plt.show}{matplotlib (opisane w tygodniach 1--2)}
+Siatka paneli i ich opisy. Dla siatki $1\times n$ \kod{axes} jest wektorem, po którym można iterować bezpośrednio (\kod{for ax in axes}).
+
+\subsection{Elementy języka Python}
+\funkcja{f"\{wartość:.1f\}"}{f-string ze specyfikacją formatu}
+\kod{:.1f} wypisuje liczbę zmiennoprzecinkową z jedną cyfrą po przecinku (\kod{22.1}).
+
+\funkcja{a // b}{dzielenie całkowite}
+Iloraz zaokrąglony w dół; \kod{256 // 2 == 128}, \kod{3 * 256 // 4 == 192}.
+
+\funkcja{float("inf")}{wbudowana}
+Nieskończoność zmiennoprzecinkowa (wynik PSNR dla identycznych obrazów).
+
+\funkcja{for index, (d\_row, d\_col) in enumerate(\_NEIGHBOURS)}{pętla z rozpakowaniem}
+\kod{enumerate} daje pary (numer, element); element, który sam jest parą, rozpakowujemy w nawiasach.
+
+\funkcja{from wavelets\_lab.filters import convolve2d, gaussian\_filter}{import}
+Import nazw z innego modułu tego samego pakietu: \kod{edges} korzysta z kodu \kod{filters} bez jego powielania.
+
+\funkcja{np.random.Generator | int | None}{adnotacja typu}
+Argument może być jednego z kilku typów (unia typów).
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Obcinanie zaszumionego obrazu do $[0,255]$ w \kod{add\_gaussian\_noise}: zmienia to rozkład szumu (przy czerni i bieli przestaje mieć średnią 0) i PSNR nie zgadza się z $20\log_{10}(255/\sigma)$.
+  \item Brak ziarna \kod{rng}: każde uruchomienie daje inne liczby, trudno porównywać wyniki z sąsiadem.
+  \item Splot bez odwrócenia maski (czyli korelacja): dla masek Gaussa nic się nie zmienia, ale $g_x$ wychodzi z przeciwnym znakiem; test z impulsem jednostkowym od razu to wykrywa.
+  \item \kod{np.pad} z \kod{mode="constant"} (zera) w splocie: przy brzegach obraz ciemnieje i pojawiają się fałszywe krawędzie na ramce.
+  \item Zła kolejność argumentów \kod{np.arctan2(gx, gy)} albo brak minusa przy $g_y$: kierunki $45^\circ$ i $135^\circ$ zamieniają się miejscami i tłumienie niemaksymalnych wartości porównuje złych sąsiadów (krawędzie ukośne się rwą).
+  \item Używanie \kod{and} zamiast \kod{\&} lub brak nawiasów wokół porównań w \kod{keep}.
+  \item Domyślne 4-sąsiedztwo w \kod{ndimage.label} (brak \kod{structure}): krawędzie ukośne, połączone tylko rogami, rozpadają się na wiele składowych i giną w histerezie.
+  \item Wyświetlanie $g_x$ lub mapy krawędzi w skali stałej: wartości ujemne stają się czarne, a mapa logiczna ($0/1$) jest prawie czarna.
+  \item Obliczanie gradientu bez wygładzenia: mapa długości gradientu i Canny wypełniają się szumem.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Ile wyniesie PSNR dla szumu o $\sigma=10$? (Odp.: około $20\log_{10}25{,}5\approx28{,}1$ dB, czyli o 6 dB więcej niż dla $\sigma=20$.)
+  \item Dlaczego maski Gaussa dzieli się przez sumę elementów? (Odp.: żeby suma wag była 1; wtedy obraz stały i średnia jasność się nie zmieniają.)
+  \item O ile maleje odchylenie szumu po masce $G_3$? (Odp.: o czynnik $\sqrt{\sum h^2}$, czyli $\sqrt{36/256}=0{,}375$; suma kwadratów to $4\cdot1+4\cdot4+16=36$, a mianownik $16^2=256$.)
+  \item Na czystym obrazie \kod{two\_level\_image()} porównaj PSNR po \kod{gaussian\_filter(..., 5)} i \kod{median\_filter(..., 3)} zastosowanych do wersji z szumem $\sigma=5$ (\kod{rng=1}). (Odp.: około $34{,}7$ dB i $41{,}3$ dB wobec $34{,}2$ dB przed filtrowaniem: na obrazie z ostrymi krawędziami mediana wygrywa.)
+  \item Jaki kod kierunku dostanie piksel z $g_x=1$, $g_y=1$ i których sąsiadów porównamy? (Odp.: kąt $\operatorname{atan2}(-1,1)=-45^\circ\equiv135^\circ$, kod 3; sąsiedzi lewy górny i prawy dolny.)
+  \item Uruchom \kod{edges.canny(filters.two\_level\_image())}. Gdzie leżą krawędzie w wierszu 128? (Odp.: w kolumnach 63 i 64 po lewej oraz w kolumnie 192 po prawej; lewa krawędź ma dwa piksele, bo długości gradientu w kolumnach 63 i 64 są równe, a warunek \kod{>=} zostawia oba.)
+  \item Dlaczego histereza z \kod{low < high} daje bardziej ciągłe kontury niż jeden próg \kod{high}? (Odp.: słabsze fragmenty konturu są przyjmowane, jeśli łączą się z silnymi; jeden wysoki próg by je odrzucił, a jeden niski przepuściłby też izolowany szum.)
+\end{enumerate}
+
+\end{document}

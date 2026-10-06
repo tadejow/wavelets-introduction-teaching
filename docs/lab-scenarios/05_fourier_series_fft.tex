@@ -1,0 +1,518 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{5}{Szeregi Fouriera i szybka transformacja Fouriera}{wavelets\_lab.fourier}{notebooks/05\_fourier\_series\_fft.ipynb}
+
+\begin{document}
+\emergencystretch=2em
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item zna zespoloną postać szeregu Fouriera funkcji $2\pi$-okresowej i umie policzyć współczynniki fali prostokątnej;
+  \item rozumie, że kwadratura prostokątów dla współczynników Fouriera to dokładnie dyskretna transformacja Fouriera (DFT) podzielona przez liczbę próbek;
+  \item rysuje sumy częściowe szeregu i rozpoznaje zjawisko Gibbsa: przerzut około $9\%$ skoku, który nie znika przy rosnącym $N$;
+  \item implementuje DFT wprost z definicji (mnożenie przez macierz Fouriera) i jej odwrotność przez sprzężenie;
+  \item wyprowadza i implementuje rekurencyjny algorytm Danielsona--Lanczosa (FFT radix-2) i porównuje wyniki z \kod{numpy.fft.fft};
+  \item mierzy czas działania obu algorytmów i odczytuje z wykresu log--log złożoność $O(N^2)$ i $O(N\log N)$;
+  \item wie, dlaczego dyskretna transformacja kosinusowa (DCT-II) lepiej niż DFT skupia energię gładkiego, nieokresowego sygnału;
+  \item samodzielnie pisze funkcje \kod{square\_wave}, \kod{fourier\_coefficients}, \kod{fourier\_partial\_sum}, \kod{dft}, \kod{idft}, \kod{fft\_radix2}, \kod{dct2} modułu \kod{wavelets\_lab.fourier}.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--12 min & Teoria: szereg Fouriera, współczynniki fali prostokątnej, kwadratura prostokątów jako DFT. \\
+12--27 min & Live coding: nagłówek modułu, \kod{square\_wave}, \kod{fourier\_coefficients}; notebook: wykres $|c_n|$. \\
+27--40 min & \kod{fourier\_partial\_sum}; notebook: sumy częściowe, zjawisko Gibbsa. \\
+40--60 min & Teoria DFT i FFT; live coding: \kod{dft}, \kod{idft}, \kod{fft\_radix2}; notebook: porównanie z \kod{np.fft.fft}. \\
+60--72 min & Notebook: pomiar czasu, wykres log--log. \\
+72--86 min & Teoria DCT-II, \kod{dct2}; notebook: DFT a DCT dla $x(t)=t^2$. \\
+86--90 min & Podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Szereg Fouriera funkcji okresowej}
+Niech $f$ będzie funkcją $2\pi$-okresową, całkowalną z kwadratem na $[0,2\pi]$. Jej \emph{współczynniki Fouriera} to
+\[
+  c_n = \frac{1}{2\pi}\int_0^{2\pi} f(t)\,e^{-int}\,dt, \qquad n\in\mathbb{Z},
+\]
+a \emph{suma częściowa} rzędu $N$ to
+\[
+  S_N f(t) = \sum_{n=-N}^{N} c_n e^{int}.
+\]
+Z punktu widzenia tygodnia 4: funkcje $e_n(t) = e^{int}$ tworzą bazę ortonormalną przestrzeni $L^2[0,2\pi]$ z iloczynem $\langle f,g\rangle = \frac{1}{2\pi}\int_0^{2\pi} f\bar g$, współczynnik $c_n = \langle f, e_n\rangle$, a $S_N f$ jest rzutem ortogonalnym $f$ na powłokę $e_{-N},\dots,e_N$. Stąd $\|f - S_N f\|\to 0$ (zbieżność w $L^2$) i równość Parsevala $\sum|c_n|^2 = \frac{1}{2\pi}\int_0^{2\pi}|f|^2$. Dla $f$ rzeczywistej $c_{-n} = \overline{c_n}$, więc suma częściowa jest rzeczywista.
+
+\subsection{Fala prostokątna}
+Fala prostokątna z modułu to $f(t) = \operatorname{sign}(\sin t)$: $+1$ na $(0,\pi)$, $-1$ na $(\pi,2\pi)$, $0$ w punktach skoku (teoretycznie). Licząc całki,
+\[
+  c_n = \frac{1}{2\pi}\Bigl(\int_0^\pi e^{-int}dt - \int_\pi^{2\pi} e^{-int}dt\Bigr)
+      = \frac{1 - (-1)^n}{i\pi n}
+      = \begin{cases} \dfrac{2}{i\pi n} = -\dfrac{2i}{\pi n}, & n \text{ nieparzyste},\\[1ex] 0, & n \text{ parzyste (także } n=0).\end{cases}
+\]
+Zatem $|c_n| = \frac{2}{\pi|n|}$ dla nieparzystych $n$: współczynniki maleją \textbf{tylko jak $1/n$}. To typowe dla funkcji ze skokami; dla funkcji gładkiej całkowanie przez części daje szybsze zanikanie ($1/n^2$, gdy $f$ jest ciągła i kawałkami gładka, jeszcze szybciej dla gładszych).
+
+\subsection{Kwadratura prostokątów to DFT}
+Całkę zastępujemy sumą po $M$ równoodległych punktach $t_m = 2\pi m/M$:
+\[
+  c_n \approx \frac{1}{M}\sum_{m=0}^{M-1} f(t_m)\,e^{-in t_m} = \frac{1}{M}\sum_{m=0}^{M-1} f(t_m)\,e^{-2\pi i n m/M} = \frac{1}{M}\,X[n],
+\]
+gdzie $X$ to DFT ciągu próbek (definicja niżej). DFT jest $M$-okresowa w indeksie: $X[n] = X[n+M]$, więc współczynnik o ujemnym indeksie $n$ leży w tablicy pod indeksem $M+n$, czyli $n \bmod M$. Aby różne $n\in\{-N,\dots,N\}$ trafiły do różnych komórek, potrzeba $M > 2N$ (inaczej indeksy $n$ i $n+M$ zlewają się: \emph{aliasing}). W notebooku $M = 4096$ albo $8192$.
+
+\begin{uwaga}[: wartość w punkcie skoku]
+Teoretycznie $\operatorname{sign}(\sin\pi) = 0$, ale w arytmetyce zmiennoprzecinkowej \kod{np.sin(np.pi)} $\approx 1{,}22\cdot 10^{-16} > 0$, więc \kod{square\_wave} zwraca w tym punkcie $1$. Siatka kwadratury zawiera punkt $t = \pi$, dlatego każdy obliczony współczynnik ma dodatkową część rzeczywistą $\pm 1/M$. Dla $M=4096$ ,,zerowe'' współczynniki o parzystym $n$ wychodzą równe $1/4096 \approx 2{,}4\cdot 10^{-4}$, a nie $0$. Na wykresie jest to niewidoczne, ale warto o tym wiedzieć, gdy ktoś wypisze liczby.
+\end{uwaga}
+
+\subsection{Zjawisko Gibbsa}
+Suma częściowa fali prostokątnej to $S_N f(t) = \frac{4}{\pi}\sum_{k \text{ nieparz.}\le N}\frac{\sin kt}{k}$. Poza skokami $S_N f\to f$, ale tuż obok skoku suma ma przerzut: maksimum dąży do
+\[
+  \frac{2}{\pi}\int_0^\pi \frac{\sin u}{u}\,du \approx 1{,}179,
+\]
+a nie do $1$. Przerzut to około $0{,}179$, czyli około $9\%$ wysokości skoku (skok ma wysokość $2$). Przy rosnącym $N$ garb przesuwa się do skoku (jego szerokość jest rzędu $\pi/N$), ale \textbf{nie maleje}. Tak wygląda zbieżność w $L^2$, która nie jest zbieżnością jednostajną: pole pod garbem dąży do zera, jego wysokość nie. W naszym przebiegu maksima sum częściowych na siatce 2001 punktów wynoszą około $1{,}188$ ($N=5$), $1{,}180$ ($N=21$) i $1{,}179$ ($N=101$).
+
+\subsection{Dyskretna transformacja Fouriera}
+Dla ciągu $x[0],\dots,x[N-1]$ DFT w konwencji NumPy to
+\[
+  X[k] = \sum_{n=0}^{N-1} x[n]\,e^{-2\pi i kn/N}, \qquad
+  x[n] = \frac1N\sum_{k=0}^{N-1} X[k]\,e^{2\pi i kn/N}.
+\]
+W zapisie macierzowym $X = F x$, gdzie $F_{kn} = w^{kn}$, $w = e^{-2\pi i/N}$. Wiersze $F$ są ortogonalne, $F^* F = N I$, stąd $F^{-1} = \frac1N F^* = \frac1N\overline{F}$ (macierz $F$ jest symetryczna). Daje to sztuczkę: odwrotną DFT liczymy tą samą funkcją,
+\[
+  x = \frac1N\overline{F}X = \frac1N\,\overline{F\,\overline{X}}.
+\]
+Mnożenie przez macierz $N\times N$ kosztuje $N^2$ mnożeń zespolonych.
+
+\subsection{Algorytm Danielsona--Lanczosa (FFT radix-2)}
+Niech $N$ będzie parzyste. Rozdzielmy próbki na parzyste i nieparzyste: $x[2m]$ i $x[2m+1]$, $m = 0,\dots,N/2-1$, i niech $E$, $O$ będą ich DFT długości $N/2$. Wtedy
+\[
+  X[k] = \sum_{m} x[2m]\,w^{2mk} + w^k\sum_m x[2m+1]\,w^{2mk} = E[k] + w^k O[k],
+\]
+bo $w^2 = e^{-2\pi i/(N/2)}$ to pierwiastek dla długości $N/2$. Ponieważ $E$ i $O$ są $N/2$-okresowe, a $w^{N/2} = -1$,
+\[
+  X[k + N/2] = E[k] - w^k O[k], \qquad k = 0,\dots,N/2-1.
+\]
+Czynniki $w^k O[k]$ nazywa się \emph{twiddle factors}. Dla $N = 2^p$ powtarzamy podział aż do długości $1$ (DFT jednej próbki to ta sama próbka). Mamy $p = \log_2 N$ poziomów, na każdym $O(N)$ działań, razem $O(N\log_2 N)$. Dla $N = 4096$: $N^2 \approx 1{,}7\cdot 10^7$, a $N\log_2 N \approx 4{,}9\cdot10^4$, około 340 razy mniej.
+
+\subsection{Dyskretna transformacja kosinusowa (DCT-II)}
+Ortonormalna DCT-II sygnału rzeczywistego długości $N$:
+\[
+  X[k] = a_k\sum_{n=0}^{N-1} x[n]\cos\frac{\pi k(2n+1)}{2N}, \qquad a_0 = \sqrt{1/N},\ a_k = \sqrt{2/N}\ (k>0).
+\]
+Wektory $a_k\cos\frac{\pi k(2n+1)}{2N}$ tworzą bazę ortonormalną $\mathbb{R}^N$, więc $\sum|X[k]|^2 = \sum|x[n]|^2$. DFT podzielona przez $\sqrt N$ też jest ortonormalna, dlatego na wykresie porównujemy $|{\rm DFT}|/\sqrt N$ z $|{\rm DCT}|$.
+
+Kluczowa różnica: DFT ,,widzi'' sygnał jako okresowy. Dla $x(t)=t^2$ na $[0,1]$ okresowe przedłużenie ma skok z $x(1)=1$ do $x(0)=0$, więc współczynniki maleją jak $1/k$, jak dla fali prostokątnej. DCT-II odpowiada przedłużeniu \emph{symetrycznemu} (odbiciu lustrzanemu sygnału) o okresie $2N$, które jest ciągłe, więc współczynniki maleją dużo szybciej (jak $1/k^2$). W naszym przebiegu dla $k = 31$: $|{\rm DFT}|/\sqrt N \approx 0{,}064$, a $|{\rm DCT}| \approx 0{,}0021$, około 30 razy mniej. Pierwsze cztery współczynniki DCT zawierają ponad $99{,}6\%$ energii sygnału.
+
+\begin{zycie}[: ,,dzwonienie'' cyfrowego sygnału prostokątnego]
+Sygnał zegarowy w układzie cyfrowym to fala prostokątna. Każdy kabel i wzmacniacz przepuszcza tylko skończenie wiele harmonicznych, czyli w praktyce pokazuje sumę częściową $S_N f$. Na oscyloskopie widać wtedy przy każdym zboczu charakterystyczny przerzut i kilka zanikających oscylacji, takich jak na wykresie ,,Gibbs phenomenon: the overshoot does not vanish''. Szerszy pasmowo kabel (większe $N$) robi ten garb węższym, ale nie niższym.
+\end{zycie}
+
+\begin{zycie}[: stroik w telefonie]
+Aplikacja-stroik do gitary bierze blok kilku tysięcy próbek z mikrofonu i liczy jego DFT wiele razy na sekundę, żeby znaleźć dominującą częstotliwość. W sekcji ,,Speed'' widać, dlaczego robi to algorytmem FFT: na naszym komputerze bezpośrednie DFT dla $N=4096$ trwało około pół sekundy na jeden blok, a nasza (nieoptymalizowana) FFT kilkadziesiąt milisekund. Wyniki obu metod są przy tym identyczne z dokładnością do błędów zaokrągleń.
+\end{zycie}
+
+\begin{zycie}[: JPEG i DCT]
+Kompresja JPEG dzieli obraz na bloki $8\times8$ i każdy przekształca transformacją DCT-II (w dwóch kierunkach). Powód jest dokładnie ten z sekcji ,,The cosine transform concentrates energy'': dla gładkiego fragmentu obrazu (jak nasz sygnał $t^2$) prawie cała energia trafia do kilku pierwszych współczynników, a reszta jest bliska zeru. Gdyby użyć DFT, sztuczny skok na brzegu bloku dałby wiele dużych współczynników.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 1: nagłówek modułu \kod{fourier.py}}
+\begin{lstlisting}
+"""Fourier series, discrete Fourier transforms and Fourier coding of images.
+
+Weeks 5 and 6. The DFT uses the convention of :mod:`numpy.fft`,
+``X[k] = sum_n x[n] exp(-2 pi i k n / N)``, so the own implementations can be
+compared with the library directly.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+ComplexArray = NDArray[np.complex128]
+\end{lstlisting}
+Do omówienia: moduł obejmuje tygodnie 5 i 6; dziś piszemy tylko funkcje jednowymiarowe (szeregi, DFT, FFT, DCT), funkcje dla obrazów dojdą za tydzień. \kod{Callable} służy do adnotacji argumentu będącego funkcją. Konwencja DFT jest taka sama jak w NumPy, żeby można było porównywać wyniki bez przeskalowań.
+
+\subsection{Krok 2: fala prostokątna i współczynniki Fouriera}
+\begin{lstlisting}
+def square_wave(t: ArrayLike) -> FloatArray:
+    r"""Return the :math:`2\pi`-periodic square wave ``sign(sin t)``."""
+    return np.sign(np.sin(np.asarray(t, dtype=np.float64)))
+
+
+def fourier_coefficients(
+    f: Callable[[FloatArray], ArrayLike], n_max: int, n_samples: int = 4096
+) -> ComplexArray:
+    r"""Approximate the Fourier coefficients of a :math:`2\pi`-periodic function."""
+    if n_samples <= 2 * n_max:
+        raise ValueError("n_samples must exceed 2 * n_max")
+    t = 2.0 * np.pi * np.arange(n_samples) / n_samples
+    spectrum = np.fft.fft(np.asarray(f(t), dtype=np.complex128)) / n_samples
+    indices = np.arange(-n_max, n_max + 1)
+    return np.asarray(spectrum[indices % n_samples])
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item \kod{f} to \emph{funkcja}, a nie tablica: przekazujemy \kod{fourier.square\_wave} bez nawiasów. Musi być zwektoryzowana (przyjąć tablicę \kod{t} i zwrócić tablicę).
+  \item \kod{np.arange(n\_samples) / n\_samples} daje punkty $0, 1/M, \dots, (M-1)/M$, czyli $t_m\in[0,2\pi)$ \textbf{bez} prawego końca: to dokładnie siatka kwadratury prostokątów dla funkcji okresowej.
+  \item \kod{np.fft.fft(...) / n\_samples} to wektor $\frac1M X[n]$ dla $n = 0,\dots,M-1$.
+  \item \kod{indices \% n\_samples}: w NumPy (jak w Pythonie) reszta z dzielenia przez liczbę dodatnią jest nieujemna, np. $-3 \bmod 4096 = 4093$. Indeksowanie tablicą indeksów (\emph{fancy indexing}) wybiera elementy w podanej kolejności, więc wynik ma porządek $c_{-N},\dots,c_0,\dots,c_N$; środkowy element (indeks \kod{n\_max}) to $c_0$. (Indeks ujemny w NumPy i tak liczy się od końca tablicy, więc \kod{spectrum[indices]} dałoby to samo; reszta z dzielenia zapisuje zależność $n \mapsto n \bmod M$ jawnie.)
+\end{itemize}
+
+Komórka importów notebooka i pierwszy wykres:
+\begin{lstlisting}
+import time
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import fourier
+\end{lstlisting}
+\begin{lstlisting}
+n_max = 15
+coefficients = fourier.fourier_coefficients(fourier.square_wave, n_max)
+indices = np.arange(-n_max, n_max + 1)
+nonzero = indices != 0
+plt.figure(figsize=(9, 3))
+plt.stem(indices, np.abs(coefficients))
+plt.plot(
+    indices[nonzero],
+    2 / (np.pi * np.abs(indices[nonzero])),
+    "k--",
+    label="2 / (pi |n|)",
+)
+plt.xlabel("index n")
+plt.ylabel("|c_n|")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Tablica \kod{coefficients} ma 31 elementów typu \kod{complex128}. Na wykresie słupki dla nieparzystych $n$ dokładnie na przerywanej krzywej $2/(\pi|n|)$ (np. $|c_{\pm1}| \approx 0{,}6366$, $|c_{\pm 15}|\approx 0{,}0424$), a dla parzystych $n$ słupki praktycznie zerowe (naprawdę $1/4096\approx 2{,}4\cdot10^{-4}$, patrz uwaga w części teoretycznej). Obraz jest symetryczny względem $n=0$, bo $|c_{-n}| = |c_n|$ dla funkcji rzeczywistej. Czerwona linia to linia bazowa \kod{plt.stem}. Krzywa przerywana jest rysowana także w punktach parzystych (łączy wszystkie $n\neq0$), więc jest to obwiednia, a nie wykres $|c_n|$.
+\end{oczekiwane}
+\begin{pytanie}
+Ile wynosi $c_1$ (z częścią urojoną) i dlaczego jest czysto urojony? (Odpowiedź: $c_1 = -2i/\pi\approx -0{,}6366\,i$; fala prostokątna jest nieparzysta, a współczynniki funkcji rzeczywistej nieparzystej są czysto urojone, bo $S_N f$ składa się z samych sinusów.)
+\end{pytanie}
+
+\subsection{Krok 3: sumy częściowe i zjawisko Gibbsa}
+\begin{lstlisting}
+def fourier_partial_sum(coefficients: ArrayLike, t: ArrayLike) -> ComplexArray:
+    """Evaluate the partial sum ``sum_{|n| <= N} c_n exp(i n t)``."""
+    coeffs = np.asarray(coefficients, dtype=np.complex128)
+    n_max = (coeffs.size - 1) // 2
+    indices = np.arange(-n_max, n_max + 1)
+    points = np.asarray(t, dtype=np.float64)
+    return np.asarray(np.exp(1j * np.multiply.outer(points, indices)) @ coeffs)
+\end{lstlisting}
+Do omówienia: \kod{np.multiply.outer(points, indices)} to tablica iloczynów $t_j\cdot n$ o kształcie (liczba punktów, $2N+1$). Po nałożeniu \kod{np.exp(1j * ...)} dostajemy macierz $E_{jn} = e^{int_j}$, a iloczyn \kod{E @ coeffs} daje w wierszu $j$ sumę $\sum_n c_n e^{int_j}$. Liczba \kod{n\_max} jest odtwarzana z długości tablicy (zawsze nieparzystej, $2N+1$). Wynik jest zespolony; dla funkcji rzeczywistej część urojona to tylko szum zaokrągleń.
+
+Komórka notebooka:
+\begin{lstlisting}
+t = np.linspace(-np.pi, np.pi, 2001)
+plt.figure(figsize=(10, 4))
+plt.plot(t, fourier.square_wave(t), "k", label="square wave")
+for n_max in (5, 21, 101):
+    coefficients = fourier.fourier_coefficients(fourier.square_wave, n_max, 8192)
+    plt.plot(t, fourier.fourier_partial_sum(coefficients, t).real, label=f"N = {n_max}")
+plt.xlabel("t")
+plt.ylabel("value")
+plt.title("Gibbs phenomenon: the overshoot does not vanish")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Czarna fala prostokątna na $[-\pi,\pi]$ (skoki w $-\pi$, $0$, $\pi$) i trzy sumy częściowe. Daleko od skoków krzywe dla większego $N$ leżą coraz bliżej $\pm1$ i oscylują coraz szybciej. Przy każdym skoku jest garb o wysokości około $1{,}18$: maksima wynoszą około $1{,}188$, $1{,}180$, $1{,}179$ dla $N = 5, 21, 101$. Garb dla $N=101$ jest bardzo wąski (maksimum w odległości około $0{,}03\approx\pi/101$ od skoku), ale tak samo wysoki. Części urojone sum są rzędu $10^{-16}$.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego w tej komórce \kod{n\_samples} = 8192, a nie domyślne 4096? Czy 4096 by nie wystarczyło? (Odpowiedź: warunek $M > 2N = 202$ spełnia już 4096; większe $M$ to tylko dokładniejsza kwadratura, zgodnie z opisem w notebooku ,,enough for $N=101$''. Funkcja zgłasza \kod{ValueError} dopiero dla $M \le 2N$.)
+\end{pytanie}
+
+\subsection{Krok 4: DFT z definicji, odwrotna DFT, FFT}
+\begin{lstlisting}
+def dft(x: ArrayLike) -> ComplexArray:
+    """Compute the DFT directly from the definition in ``O(N^2)`` operations."""
+    signal = np.asarray(x, dtype=np.complex128)
+    n = signal.size
+    indices = np.arange(n)
+    matrix = np.exp(-2j * np.pi * np.outer(indices, indices) / n)
+    return np.asarray(matrix @ signal)
+
+
+def idft(spectrum: ArrayLike) -> ComplexArray:
+    """Invert :func:`dft` directly from the definition."""
+    values = np.asarray(spectrum, dtype=np.complex128)
+    return np.asarray(np.conj(dft(np.conj(values))) / values.size)
+
+
+def fft_radix2(x: ArrayLike) -> ComplexArray:
+    """Compute the DFT with the recursive Danielson-Lanczos algorithm."""
+    signal = np.asarray(x, dtype=np.complex128)
+    n = signal.size
+    if n == 0 or n & (n - 1):
+        raise ValueError("the signal length must be a power of two")
+    if n == 1:
+        return np.asarray(signal.copy())
+    even = fft_radix2(signal[0::2])
+    odd = fft_radix2(signal[1::2])
+    twiddle = np.exp(-2j * np.pi * np.arange(n // 2) / n) * odd
+    return np.concatenate([even + twiddle, even - twiddle])
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item W \kod{dft} macierz \kod{np.outer(indices, indices)} ma elementy $kn$, a \kod{-2j} to liczba zespolona $-2i$ (w Pythonie jednostka urojona to \kod{j}). Całą macierz Fouriera tworzymy naraz, więc dla $N = 4096$ zajmuje ona $4096^2\cdot 16$ B $\approx 268$ MB pamięci: to druga, obok czasu, wada metody bezpośredniej.
+  \item \kod{idft} realizuje wzór $x = \frac1N\overline{F\overline X}$: nie potrzeba drugiej macierzy ani drugiej implementacji.
+  \item W \kod{fft\_radix2} test \kod{n \& (n - 1)} to sztuczka bitowa: liczba $n>0$ jest potęgą dwójki dokładnie wtedy, gdy ma jeden bit równy $1$, a wtedy $n-1$ ma jedynki dokładnie na niższych pozycjach i iloczyn bitowy daje $0$. Warunek \kod{n == 0} trzeba sprawdzić osobno, bo $0 \mathbin{\&} (-1) = 0$.
+  \item \kod{signal[0::2]} to próbki o indeksach parzystych, \kod{signal[1::2]} nieparzystych. Funkcja wywołuje samą siebie (rekurencja) aż do długości $1$.
+  \item \kod{twiddle} to wektor $w^k O[k]$; \kod{np.concatenate} skleja pierwszą połowę $E + w^kO$ i drugą $E - w^kO$.
+\end{itemize}
+
+Komórka notebooka:
+\begin{lstlisting}
+x = np.random.default_rng(0).standard_normal(1024)
+(
+    np.abs(fourier.dft(x) - np.fft.fft(x)).max(),
+    np.abs(fourier.fft_radix2(x) - np.fft.fft(x)).max(),
+    np.abs(fourier.idft(fourier.dft(x)) - x).max(),
+)
+\end{lstlisting}
+\begin{oczekiwane}
+Krotka trzech małych liczb: około $1{,}5\cdot10^{-11}$ (DFT z definicji), $4{,}8\cdot10^{-14}$ (FFT) i $4{,}9\cdot 10^{-13}$ (DFT, potem odwrotna). Wszystkie trzy implementacje są poprawne. Bezpośrednie DFT ma największy błąd, bo każdy z $N$ wyników to suma $N$ składników z wykładnikami $e^{-2\pi i kn/N}$ o dużym argumencie $kn$ (do około $10^6$), co powiększa błędy zaokrągleń; FFT wykonuje znacznie mniej działań. Sygnał jest losowy, ale ziarno \kod{0} sprawia, że wyniki są powtarzalne.
+\end{oczekiwane}
+\begin{pytanie}
+Co się stanie dla \py{fourier.fft_radix2(np.ones(1000))}? (Odpowiedź: \kod{ValueError: the signal length must be a power of two}; 1000 nie jest potęgą dwójki. \kod{np.fft.fft} radzi sobie z dowolną długością.)
+\end{pytanie}
+
+\subsection{Krok 5: pomiar czasu}
+\begin{lstlisting}
+sizes = [256, 512, 1024, 2048, 4096]
+times_dft, times_fft = [], []
+for n in sizes:
+    x = np.random.default_rng(n).standard_normal(n)
+    for algorithm, times in ((fourier.dft, times_dft), (fourier.fft_radix2, times_fft)):
+        best = np.inf
+        for _ in range(3):
+            start = time.perf_counter()
+            algorithm(x)
+            best = min(best, time.perf_counter() - start)
+        times.append(best)
+plt.figure(figsize=(6, 4))
+plt.loglog(sizes, times_dft, "o-", label="direct DFT")
+plt.loglog(sizes, times_fft, "s-", label="radix-2 FFT")
+plt.xlabel("signal length N")
+plt.ylabel("time [s]")
+plt.legend()
+plt.show()
+\end{lstlisting}
+Do omówienia: funkcje w Pythonie są obiektami, więc krotka par \kod{(fourier.dft, times\_dft)} pozwala jedną pętlą przetestować oba algorytmy. Zmienna \kod{times} jest tylko \emph{drugą nazwą} tej samej listy co \kod{times\_dft} lub \kod{times\_fft}, więc \kod{times.append} dopisuje do właściwej listy. Minimum z trzech powtórzeń odrzuca przypadkowe spowolnienia (inne procesy, pierwsze uruchomienie).
+\begin{oczekiwane}
+Wykres log--log z dwiema łamanymi. Linia DFT jest prawie prostą o nachyleniu 2: podwojenie $N$ zwiększa czas około czterokrotnie. Linia FFT rośnie znacznie wolniej, niewiele szybciej niż liniowo. Dla najmniejszego $N=256$ oba czasy są porównywalne (rzędu milisekund na naszym komputerze), dla $N=4096$ różnią się o ponad rząd wielkości (u nas około $0{,}6$ s wobec kilkudziesięciu ms). Wartości bezwzględne zależą od komputera i mogą się zmieniać między uruchomieniami; nachylenia są stabilne.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego dla małych $N$ FFT nie jest wyraźnie szybsza? (Odpowiedź: nasza FFT jest rekurencyjna w Pythonie: dla $N$ próbek wykonuje około $2N$ wywołań funkcji, każde z narzutem interpretera, podczas gdy DFT to jedno mnożenie macierzy w skompilowanym kodzie. Dopiero dla dużych $N$ przewaga $N\log N$ nad $N^2$ wygrywa z narzutem.)
+\end{pytanie}
+
+\subsection{Krok 6: DCT-II}
+\begin{lstlisting}
+def dct2(x: ArrayLike) -> FloatArray:
+    """Compute the orthonormal DCT-II of a signal from the definition."""
+    signal = np.asarray(x, dtype=np.float64)
+    n = signal.size
+    indices = np.arange(n)
+    matrix = np.cos(np.pi * np.outer(indices, 2 * indices + 1) / (2 * n))
+    scale = np.full(n, np.sqrt(2.0 / n))
+    scale[0] = np.sqrt(1.0 / n)
+    return np.asarray(scale * (matrix @ signal))
+\end{lstlisting}
+Do omówienia: \kod{np.outer(indices, 2 * indices + 1)} ma w wierszu $k$, kolumnie $n$ liczbę $k(2n+1)$. Współczynniki skalujące $a_k$ są wektorem \kod{scale}, mnożonym element po elemencie przez wynik (każdy wiersz macierzy ma swoją stałą). Wynik jest równy \kod{scipy.fft.dct(x, norm="ortho")} (u nas różnica rzędu $10^{-15}$), ale moduł nie importuje SciPy: piszemy wszystko z definicji.
+
+Komórka notebooka:
+\begin{lstlisting}
+x = np.linspace(0.0, 1.0, 64) ** 2
+dft_size = np.abs(np.fft.fft(x))[:32] / np.sqrt(x.size)
+dct_size = np.abs(fourier.dct2(x))[:32]
+plt.figure(figsize=(9, 4))
+plt.semilogy(dft_size, "o", label="|DFT| / sqrt(N)")
+plt.semilogy(dct_size, "x", label="|DCT|")
+plt.xlabel("coefficient index k")
+plt.ylabel("absolute value (log scale)")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Pionowa oś logarytmiczna, 32 kółka (DFT) i 32 krzyżyki (DCT). W $k=0$ obie wartości są równe (około $2{,}69$, to suma próbek podzielona przez $\sqrt{64}=8$). Kółka maleją powoli i od około $k=20$ prawie się nie zmieniają (ok. $0{,}06$--$0{,}07$). Krzyżyki maleją szybko i dla $k=31$ są około 30 razy mniejsze (ok. $0{,}002$). Wniosek: kilka współczynników DCT dobrze opisuje sygnał, współczynniki DFT nie.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego pokazujemy tylko pierwsze 32 współczynniki DFT? (Odpowiedź: dla sygnału rzeczywistego $X[N-k] = \overline{X[k]}$, więc $|X[N-k]| = |X[k]|$: druga połowa jest lustrzanym odbiciem pierwszej. Dla DCT nie ma takiej symetrii; pokazujemy 32 tylko dla porównania.)
+\end{pytanie}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety i moduły}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice i obliczenia (opisane w tygodniu 1). Nowe w tym tygodniu: podmoduł \kod{np.fft} (szybka transformacja Fouriera, napisana w C) i generator liczb losowych \kod{np.random}.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy (opisane w tygodniu 1). Nowe: \kod{stem}, \kod{loglog}, \kod{semilogy}.
+  \item[\kod{time} (biblioteka standardowa)] Funkcje związane z czasem; używamy tylko \kod{time.perf\_counter}.
+  \item[\kod{collections.abc} (biblioteka standardowa)] Abstrakcyjne klasy bazowe kolekcji; \kod{Callable} służy w module tylko do adnotacji typu argumentu \kod{f}.
+  \item[\kod{wavelets\_lab.fourier}] Moduł kursu (plik \kod{src/wavelets\_lab/fourier.py}) na tygodnie 5 i 6.
+\end{description}
+
+\subsection{Funkcje elementarne i tworzenie tablic}
+\funkcja{np.sign(x)}{NumPy}
+Znak element po elemencie: $-1$ dla liczb ujemnych, $0$ dla zera, $1$ dla dodatnich (dla \kod{nan} zwraca \kod{nan}). Wynik ma typ wejścia (tu \kod{float64}). Pułapka: wynik zależy od dokładnego znaku liczby zmiennoprzecinkowej, a \kod{np.sin(np.pi)} jest dodatnie ($\approx 1{,}2\cdot10^{-16}$), więc \kod{np.sign(np.sin(np.pi))} daje $1$, choć \kod{np.sign(np.sin(0.0))} daje $0$.
+
+\funkcja{np.sin(x), np.exp(x), np.cos(x), np.pi}{NumPy}
+Funkcje elementarne element po elemencie. \kod{np.exp} przyjmuje też liczby zespolone: \kod{np.exp(1j * phi)} $= \cos\varphi + i\sin\varphi$ (wzór Eulera). Wynik dla zespolonego argumentu ma typ \kod{complex128}.
+
+\funkcja{1j, -2j}{literał liczby zespolonej (Python)}
+Jednostka urojona w Pythonie to \kod{j} dopisane do liczby: \kod{1j}$=i$, \kod{-2j}$=-2i$. Samo \kod{j} jest zwykłą nazwą zmiennej, dlatego zawsze piszemy \kod{1j}.
+
+\funkcja{np.arange(start, stop)}{NumPy}
+Liczby całkowite \kod{start}, \kod{start+1}, \dots, \kod{stop-1} (bez \kod{stop}). Z jednym argumentem zaczyna od $0$. \kod{np.arange(-n\_max, n\_max + 1)} to $-N,\dots,N$ ($2N+1$ liczb), \kod{np.arange(n\_samples)} to $0,\dots,M-1$. Typ \kod{int64}.
+
+\funkcja{np.linspace(start, stop, num)}{NumPy}
+\kod{num} równo rozłożonych liczb \textbf{z} obu końcami (opisane w tygodniu 4). \kod{np.linspace(-np.pi, np.pi, 2001)} ma krok $2\pi/2000$; \kod{np.linspace(0.0, 1.0, 64) ** 2} to 64 próbki $t^2$ z oboma końcami $0$ i $1$.
+
+\funkcja{np.full(n, wartość)}{NumPy}
+Tablica długości (lub kształtu) \kod{n} wypełniona jedną wartością. W \kod{dct2} wektor stałych $\sqrt{2/N}$, w którym potem zmieniamy pierwszy element.
+
+\funkcja{np.outer(a, b)}{NumPy}
+Iloczyn zewnętrzny: macierz $M_{ij} = a_i b_j$ (wejścia są spłaszczane do 1D). W \kod{dft} macierz wykładników $kn$, w \kod{dct2} macierz $k(2n+1)$.
+
+\funkcja{np.multiply.outer(a, b)}{NumPy, metoda ufunc}
+To samo co \kod{np.outer}, ale jako metoda \kod{outer} uniwersalnej funkcji \kod{np.multiply}: zachowuje kształty (dla \kod{a} o kształcie $(P,)$ i \kod{b} o kształcie $(Q,)$ daje $(P, Q)$, dla wyższych wymiarów kształt \kod{a.shape + b.shape}). Każda ufunc ma \kod{outer}, np. \kod{np.add.outer}.
+
+\funkcja{np.concatenate([a, b])}{NumPy}
+Skleja tablice wzdłuż istniejącej osi (domyślnie \kod{axis=0}); dla wektorów długości $N/2$ daje wektor długości $N$. Inaczej niż \kod{np.vstack}, nie tworzy nowego wymiaru.
+
+\funkcja{np.inf}{stała NumPy}
+Nieskończoność zmiennoprzecinkowa; każda liczba jest od niej mniejsza, więc to dobry punkt startowy do szukania minimum.
+
+\funkcja{np.abs(x), a.max()}{NumPy, metoda ndarray}
+Moduł element po elemencie (dla liczb zespolonych $|z| = \sqrt{(\operatorname{Re}z)^2 + (\operatorname{Im}z)^2}$, wynik \kod{float64}) i maksimum. \kod{np.abs(a - b).max()} to norma maksimum różnicy, nasza miara zgodności implementacji.
+
+\funkcja{np.sqrt(x)}{NumPy}
+Pierwiastek; \kod{np.sqrt(x.size)} to $\sqrt N$, czynnik normujący DFT do skali ortonormalnej.
+
+\funkcja{np.conj(x)}{NumPy}
+Sprzężenie zespolone element po elemencie (opisane w tygodniu 4). W \kod{idft} używane dwa razy.
+
+\subsection{Indeksowanie i operatory}
+\funkcja{a[0::2], a[1::2], a[:32]}{wycinki ndarray}
+Wycinek \kod{start:stop:krok}: \kod{a[0::2]} elementy o indeksach parzystych, \kod{a[1::2]} nieparzystych, \kod{a[:32]} pierwsze 32 elementy. Wycinki są widokami (bez kopiowania), ale \kod{np.asarray(..., dtype=np.complex128)} w rekurencji i tak tworzy nowe tablice, gdy typ się zmienia.
+
+\funkcja{a[tablica\_indeksów], a[maska\_logiczna]}{indeksowanie zaawansowane (fancy indexing)}
+\kod{spectrum[indices \% n\_samples]} wybiera elementy o podanych indeksach w podanej kolejności (wynik to kopia). \kod{indices[nonzero]} z maską \kod{nonzero = indices != 0} wybiera elementy, dla których maska jest \kod{True} (tu wszystkie $n \neq 0$, żeby nie dzielić przez zero).
+
+\funkcja{a \% m, a // m}{operatory reszty i dzielenia całkowitego}
+Dla dodatniego \kod{m} reszta jest zawsze w $\{0,\dots,m-1\}$, także dla ujemnych \kod{a} ($-1 \bmod 4096 = 4095$), inaczej niż w C. \kod{(coeffs.size - 1) // 2} to dzielenie całkowite (z zaokrągleniem w dół).
+
+\funkcja{n \& (n - 1)}{operator bitowy AND}
+Iloczyn bitowy liczb całkowitych. Dla $n>0$ jest zerem dokładnie wtedy, gdy $n$ jest potęgą dwójki ($8 = 1000_2$, $7=0111_2$, $8\mathbin{\&}7 = 0$; $12=1100_2$, $11 = 1011_2$, $12\mathbin{\&}11 = 1000_2 = 8$). W warunku \kod{if} liczba niezerowa oznacza prawdę.
+
+\funkcja{A @ x}{mnożenie macierzy (NumPy)}
+Macierz razy wektor (opisane w tygodniu 1): w \kod{dft} macierz Fouriera razy sygnał, w funkcji sumy częściowej (\kod{fourier\_partial\_sum}) macierz wykładników razy wektor współczynników, w \kod{dct2} macierz kosinusów razy sygnał.
+
+\subsection{Transformacja Fouriera w NumPy}
+\funkcja{np.fft.fft(a, n=None, axis=-1, norm=None)}{numpy.fft}
+Szybka transformacja Fouriera (biblioteka pocketfft, w C) dla \textbf{dowolnej} długości, nie tylko potęg dwójki. Konwencja: $X[k] = \sum_n a[n]e^{-2\pi ikn/N}$, bez normowania (\kod{norm=None} lub \kod{"backward"}); \kod{norm="ortho"} dzieli przez $\sqrt N$. Wynik zawsze \kod{complex128}, ta sama długość; indeksy $k > N/2$ odpowiadają częstotliwościom ujemnym $k-N$. W notebooku służy jako wzorzec do sprawdzenia naszych implementacji, a w \kod{fourier\_coefficients} jako narzędzie do kwadratury. Parametr \kod{n} dopełnia zerami lub obcina sygnał (nie używamy go).
+
+\subsection{Liczby losowe i pomiar czasu}
+\funkcja{np.random.default\_rng(seed=None)}{numpy.random}
+Tworzy obiekt \kod{Generator} (nowoczesny generator liczb pseudolosowych PCG64). Podanie ziarna (\kod{0} lub \kod{n} w pętli) sprawia, że przy każdym uruchomieniu powstają te same liczby: wyniki notebooka są powtarzalne. Bez ziarna generator jest inicjowany losowo z systemu.
+
+\funkcja{Generator.standard\_normal(size)}{numpy.random.Generator}
+Tablica \kod{size} niezależnych liczb z rozkładu normalnego $N(0,1)$, typ \kod{float64}. Losowy sygnał jest dobrym testem: nie ma żadnej struktury, która mogłaby ukryć błąd implementacji.
+
+\funkcja{time.perf\_counter()}{time (biblioteka standardowa)}
+Zwraca czas w sekundach (\kod{float}) z zegara o najwyższej dostępnej rozdzielczości, monotonicznego (nie cofa się przy zmianie zegara systemowego). Sama wartość nie ma znaczenia; sens ma tylko różnica dwóch wywołań.
+
+\subsection{Elementy języka Python}
+\funkcja{for \_ in range(3)}{pętla}
+Pętla wykonana 3 razy; nazwa \kod{\_} oznacza, że licznik nie jest używany.
+
+\funkcja{min(a, b)}{wbudowana}
+Mniejsza z dwóch liczb; \kod{best = min(best, ...)} aktualizuje najlepszy czas.
+
+\funkcja{Funkcje jako obiekty: fourier.square\_wave, (fourier.dft, times\_dft)}{Python}
+Nazwa funkcji bez nawiasów to obiekt funkcji, który można przekazać jako argument (w notebooku \kod{fourier.square\_wave} jest pierwszym argumentem funkcji \kod{fourier\_coefficients}) albo zapisać w krotce. Wywołanie następuje dopiero po dopisaniu nawiasów: \kod{algorithm(x)}.
+
+\funkcja{Rekurencja}{technika programowania}
+Funkcja \kod{fft\_radix2} wywołuje samą siebie na krótszych sygnałach; warunek \kod{n == 1} kończy rekurencję. Głębokość rekurencji to $\log_2 N$ (dla $N=4096$ tylko 12), więc limit Pythona (1000 poziomów) nie jest problemem.
+
+\funkcja{raise ValueError(...)}{instrukcja}
+Zgłasza wyjątek dla złego argumentu: zbyt mało punktów kwadratury w \kod{fourier\_coefficients}, długość niebędąca potęgą dwójki w \kod{fft\_radix2}.
+
+\funkcja{Callable[[FloatArray], ArrayLike]}{collections.abc, adnotacja typu}
+Typ ,,funkcja jednego argumentu typu \kod{FloatArray}, zwracająca coś tablicopodobnego''. Nie wpływa na działanie programu.
+
+\subsection{Matplotlib}
+\funkcja{plt.stem(x, y)}{matplotlib.pyplot}
+Wykres ,,łodyg'': z każdego punktu $x_i$ pionowa kreska od linii bazowej $0$ do wysokości $y_i$, zakończona kółkiem. Linia bazowa jest domyślnie czerwona. Zwraca obiekt \kod{StemContainer} (kreski, znaczniki, linia bazowa), którego tu nie używamy. Naturalny wykres dla ciągów (np. współczynników), bo nie sugeruje wartości pomiędzy indeksami.
+
+\funkcja{plt.plot(x, y, "k", label=...)}{matplotlib.pyplot}
+Łamana (opisane w tygodniu 1); \kod{"k"} oznacza czarną linię ciągłą, \kod{"k--"} czarną przerywaną, \kod{"o"} same kółka, \kod{"x"} same krzyżyki, \kod{"s-"} kwadraty połączone linią. Kolejne linie bez podanego koloru dostają kolejne kolory cyklu.
+
+\funkcja{plt.loglog(x, y, fmt, label=...)}{matplotlib.pyplot}
+Wykres z logarytmicznymi osiami $x$ i $y$ (opisane w tygodniu 4): zależność $y = Cx^p$ jest prostą o nachyleniu $p$.
+
+\funkcja{plt.semilogy(y, fmt, label=...)}{matplotlib.pyplot}
+Wykres z logarytmiczną osią $y$ i liniową osią $x$. Z jednym argumentem danych na osi $x$ są indeksy $0,1,2,\dots$ Zależność wykładnicza $y = Ce^{-ak}$ byłaby tu prostą; potęgowa $k^{-p}$ jest krzywą wypukłą w dół. Wartości $\le 0$ nie są rysowane.
+
+\funkcja{plt.figure, plt.xlabel, plt.ylabel, plt.title, plt.legend, plt.show}{matplotlib.pyplot}
+Nowa figura, podpisy osi, tytuł, legenda z podpisów \kod{label}, wyświetlenie (opisane w tygodniach 1 i 4).
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.fourier} z tych zajęć}
+\funkcja{square\_wave(t) -> FloatArray}{wavelets\_lab.fourier}
+Fala prostokątna $\operatorname{sign}(\sin t)$, okres $2\pi$: $+1$ na $(0,\pi)$, $-1$ na $(\pi,2\pi)$. Argument: liczba lub tablica punktów. Wynik: \kod{float64} o wartościach w $\{-1,0,1\}$. Pułapka: wartość $0$ wychodzi tylko tam, gdzie $\sin t$ jest dokładnie zerem w arytmetyce zmiennoprzecinkowej (np. $t=0$); w $t=\pi$ funkcja zwraca $1$, w $t = -\pi$ zwraca $-1$.
+
+\funkcja{fourier\_coefficients(f, n\_max, n\_samples=4096) -> ComplexArray}{wavelets\_lab.fourier}
+Przybliża współczynniki $c_n = \frac{1}{2\pi}\int_0^{2\pi} f(t)e^{-int}dt$ dla $n = -N,\dots,N$ ($N$ = \kod{n\_max}) kwadraturą prostokątów na \kod{n\_samples} punktach $2\pi m/M$, czyli przez \kod{np.fft.fft} podzielone przez $M$. Argument \kod{f} to zwektoryzowana funkcja $2\pi$-okresowa. Wynik: tablica zespolona długości $2N+1$, element \kod{n\_max + n} to $c_n$. Zgłasza \kod{ValueError}, gdy \kod{n\_samples} $\le 2N$. Dokładność: dla funkcji gładkich bardzo dobra; dla funkcji ze skokami błąd rzędu $1/M$ (patrz uwaga o wartości w punkcie skoku).
+
+\funkcja{fourier\_partial\_sum(coefficients, t) -> ComplexArray}{wavelets\_lab.fourier}
+Wartości sumy częściowej $\sum_{|n|\le N}c_n e^{int}$ w punktach \kod{t}. Współczynniki muszą być w kolejności zwracanej przez \kod{fourier\_coefficients} (długość nieparzysta $2N+1$, $c_0$ w środku); $N$ jest odczytywane z długości. Wynik zespolony tej samej długości co \kod{t}; dla funkcji rzeczywistej bierzemy \kod{.real}. Koszt i pamięć: macierz o rozmiarze (liczba punktów)$\times(2N+1)$.
+
+\funkcja{dft(x) -> ComplexArray}{wavelets\_lab.fourier}
+DFT z definicji, $X[k] = \sum_n x[n]e^{-2\pi ikn/N}$, przez mnożenie przez macierz Fouriera. Działa dla dowolnej długości, rzeczywistej lub zespolonej. Koszt $O(N^2)$ czasu i pamięci (macierz $N\times N$ liczb zespolonych). Wynik zgodny z \kod{np.fft.fft} z dokładnością do błędów zaokrągleń.
+
+\funkcja{idft(spectrum) -> ComplexArray}{wavelets\_lab.fourier}
+Odwrotna DFT $x[n] = \frac1N\sum_k X[k]e^{2\pi ikn/N}$, liczona jako \kod{np.conj(dft(np.conj(X))) / N}. Wynik zawsze zespolony; dla sygnału rzeczywistego części urojone są rzędu błędów zaokrągleń. Ten sam koszt co \kod{dft}.
+
+\funkcja{fft\_radix2(x) -> ComplexArray}{wavelets\_lab.fourier}
+Rekurencyjna FFT Danielsona--Lanczosa (Cooleya--Tukeya radix 2): podział na próbki parzyste i nieparzyste, $X[k] = E[k] + w^kO[k]$, $X[k+N/2] = E[k] - w^kO[k]$, $w = e^{-2\pi i/N}$. Koszt $O(N\log N)$. Długość musi być potęgą dwójki (inaczej \kod{ValueError}, także dla pustej tablicy). Wynik równy \kod{np.fft.fft(x)}. Jest wolniejsza niż \kod{np.fft.fft} (narzut Pythona), ale ma tę samą złożoność.
+
+\funkcja{dct2(x) -> FloatArray}{wavelets\_lab.fourier}
+Ortonormalna DCT-II z definicji: $X[k] = a_k\sum_n x[n]\cos\frac{\pi k(2n+1)}{2N}$, $a_0 = \sqrt{1/N}$, $a_k = \sqrt{2/N}$. Argument: rzeczywisty sygnał 1D (część urojona zostałaby odrzucona przy rzutowaniu na \kod{float64} z ostrzeżeniem). Wynik: \kod{float64}, $N$ współczynników, zachowuje energię. Równa \kod{scipy.fft.dct(x, norm="ortho")}. Koszt $O(N^2)$.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Przekazanie \kod{fourier.square\_wave(t)} (tablicy) zamiast \kod{fourier.square\_wave} (funkcji) do \kod{fourier\_coefficients}: \kod{TypeError: 'numpy.ndarray' object is not callable}.
+  \item Siatka kwadratury z \kod{np.linspace(0, 2 * np.pi, M)}, która zawiera oba końce okresu: punkt $0 \equiv 2\pi$ liczy się wtedy dwa razy i wynik przestaje być dokładnie DFT.
+  \item Pomylenie porządku współczynników: $c_0$ nie jest pierwszym elementem zwróconej tablicy, tylko środkowym (indeks \kod{n\_max}); pierwszy to $c_{-N}$.
+  \item Liczenie \kod{np.exp(-2 * np.pi * 1j * k * n / N)} w podwójnej pętli w Pythonie: wynik dobry, ale dla $N=4096$ to około 17 milionów obrotów pętli.
+  \item Zapomnienie o dzieleniu przez $N$ w \kod{idft} albo o sprzężeniu na zewnątrz.
+  \item Zamiana znaków w \kod{fft\_radix2} (\kod{even - twiddle} w pierwszej połowie) albo wykładnik $+2\pi i$: wynik to wtedy odwrotna DFT pomnożona przez $N$.
+  \item Testowanie \kod{fft\_radix2} na długości, która nie jest potęgą dwójki.
+  \item Wnioskowanie o złożoności z jednego pomiaru albo z czasów bezwzględnych; liczy się nachylenie na wykresie log--log.
+  \item Porównywanie $|{\rm DFT}|$ z $|{\rm DCT}|$ bez dzielenia DFT przez $\sqrt N$: skale się różnią i porównanie jest bez sensu.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Wyprowadź $c_n$ fali prostokątnej i wyjaśnij, dlaczego dla parzystych $n$ są zerowe. (Odp.: $c_n = (1-(-1)^n)/(i\pi n)$.)
+  \item Jaki jest związek między kwadraturą prostokątów a DFT? Dlaczego potrzebne jest \kod{n\_samples} $> 2$\kod{n\_max}? (Odp.: suma kwadratury to $X[n]/M$; DFT nie odróżnia $n$ od $n+M$.)
+  \item Czy przerzut Gibbsa zniknie, jeśli weźmiemy $N = 1001$? (Odp.: nie; maksimum nadal około $1{,}179$, garb tylko węższy.)
+  \item Wypisz \kod{coefficients[n\_max]} dla fali prostokątnej. Dlaczego nie jest to dokładnie $0$? (Odp.: wychodzi $1/M$, bo \kod{square\_wave(np.pi)} zwraca $1$.)
+  \item Udowodnij wzór $X[k + N/2] = E[k] - w^kO[k]$. (Odp.: $E, O$ mają okres $N/2$, $w^{N/2} = -1$.)
+  \item Ile mnożeń zespolonych wykonuje bezpośrednie DFT, a ile FFT dla $N = 1024$? (Odp.: $N^2 \approx 10^6$ wobec rzędu $N\log_2N \approx 10^4$.)
+  \item Sprawdź, że funkcja \kod{fourier.dct2} zachowuje energię. Dla sygnału $x = t^2$ z ostatniej komórki porównaj sumę kwadratów próbek, \kod{np.sum(x**2)}, z sumą kwadratów współczynników, \kod{np.sum(fourier.dct2(x)**2)}: są równe (około $13{,}105$). Jaką część energii zawierają pierwsze cztery współczynniki? (Odp.: ponad $99{,}6\%$.)
+  \item Zmień w ostatniej komórce sygnał na \kod{np.sin(2 * np.pi * np.arange(64) / 64)} (pełny okres sinusa). Która transformacja daje teraz mniej dużych współczynników i dlaczego? (Odp.: DFT: sygnał jest okresowy, więc jego DFT ma tylko dwa niezerowe współczynniki, $k=1$ i $k=63$.)
+\end{enumerate}
+
+\end{document}

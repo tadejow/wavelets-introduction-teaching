@@ -1,0 +1,448 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{1}{Obraz jako tablica liczb}{wavelets\_lab.images}{notebooks/01\_images.ipynb}
+
+\begin{document}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item uruchamia środowisko kursu (wirtualne środowisko Pythona, JupyterLab, pakiet \kod{wavelets\_lab});
+  \item rozumie, że obraz w szarościach to dwuwymiarowa tablica liczb, a obraz kolorowy to tablica trójwymiarowa;
+  \item zna konwencję kursu: obraz to tablica \kod{float64} o wartościach z przedziału $[0,255]$;
+  \item wczytuje obrazy testowe z \kod{skimage.data} i odczytuje ich kształt, typ i zakres wartości;
+  \item wyświetla obrazy z podpisanymi osiami i rozumie różnicę między skalą stałą a skalą dopasowaną do danych;
+  \item rysuje profil jasności jednego wiersza obrazu jako zwykły wykres funkcji;
+  \item zamienia obraz RGB na przestrzeń YCbCr i z powrotem oraz wie, dlaczego ta zamiana jest odwracalna;
+  \item samodzielnie pisze pierwsze funkcje modułu \kod{wavelets\_lab.images}.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--15 min & Środowisko: wirtualne środowisko, instalacja zależności, uruchomienie JupyterLab, struktura repozytorium. \\
+15--35 min & Teoria: obraz jako funkcja i jako macierz, typy \kod{uint8} i \kod{float64}, model barw RGB. \\
+35--60 min & Live coding w module: \kod{to\_float}, \kod{to\_uint8}, \kod{load\_test\_image}, \kod{show\_image}. \\
+60--70 min & Notebook: wczytanie i wyświetlenie obrazów \kod{camera} i \kod{astronaut}, profil wiersza. \\
+70--85 min & Teoria i kod: YCbCr, \kod{rgb\_to\_ycbcr}, \kod{ycbcr\_to\_rgb}, test odwracalności. \\
+85--90 min & Skala stała a skalowana, podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Obraz jako funkcja dwóch zmiennych}
+Zdjęcie w odcieniach szarości to funkcja $f(m,n)$, która każdemu punktowi (pikselowi) o numerze wiersza $m$ i numerze kolumny $n$ przypisuje jasność. Na komputerze piksele tworzą prostokątną siatkę, więc obraz o $M$ wierszach i $N$ kolumnach to po prostu macierz
+\[
+  F = \begin{pmatrix} f(0,0) & f(0,1) & \cdots & f(0,N-1)\\ \vdots & & & \vdots\\ f(M-1,0) & \cdots & & f(M-1,N-1)\end{pmatrix}.
+\]
+Tak jak w macierzy, wiersz $0$ jest \textbf{na górze}, a kolumna $0$ po lewej. Na osi poziomej rysunku jest więc numer kolumny, na osi pionowej numer wiersza, rosnący w dół. To odwrotnie niż w zwykłym wykresie funkcji, gdzie oś $y$ rośnie w górę.
+
+\subsection{Skala jasności i typy liczb}
+W plikach graficznych jasność piksela zapisuje się zwykle na jednym bajcie, czyli jako liczbę całkowitą $0,1,\dots,255$ (typ \kod{uint8}): $0$ to czerń, $255$ to biel. Arytmetyka na bajtach jest jednak niebezpieczna, bo liczy się \emph{modulo} 256:
+\[
+  200 + 100 = 300 \equiv 44 \pmod{256}.
+\]
+Rozjaśniony piksel zrobiłby się więc ciemny. Dlatego w całym kursie przechowujemy obrazy jako liczby zmiennoprzecinkowe podwójnej precyzji (\kod{float64}), ale \textbf{na tej samej skali} $[0,255]$. Dzięki temu progi i przesunięcia z notatek do wykładu (np. próg 100, przesunięcie 25) zachowują swoje znaczenie. Do bajtów wracamy dopiero przy zapisie lub wyświetlaniu obrazu kolorowego: wartości zaokrąglamy i \emph{obcinamy} do $[0,255]$.
+
+\subsection{Obraz kolorowy: model RGB}
+Ekran składa każdy kolor z trzech świateł: czerwonego (R), zielonego (G) i niebieskiego (B). Obraz kolorowy to więc trzy macierze jasności ułożone jedna za drugą, czyli tablica o kształcie $(M,N,3)$. Piksel to wektor $p=(R,G,B)\in[0,255]^3$.
+
+\subsection{Przestrzeń barw YCbCr}
+Oko człowieka jest dużo bardziej czułe na jasność niż na drobne zmiany koloru. Opłaca się więc zapisać piksel inaczej: jako jasność (luminancję) $Y$ i dwie różnice kolorów $C_b$ (niebieska) i $C_r$ (czerwona). Standard ITU-R BT.601, używany przez JPEG, definiuje przekształcenie afiniczne
+\[
+\begin{pmatrix} Y\\ C_b\\ C_r\end{pmatrix}
+= \underbrace{\begin{pmatrix}
+ 0.299 & 0.587 & 0.114\\
+-0.168736 & -0.331264 & 0.5\\
+ 0.5 & -0.418688 & -0.081312
+\end{pmatrix}}_{M}
+\begin{pmatrix} R\\ G\\ B\end{pmatrix}
++ \underbrace{\begin{pmatrix} 0\\ 128\\ 128\end{pmatrix}}_{b}.
+\]
+Warto zwrócić uwagę studentów na trzy fakty:
+\begin{itemize}
+  \item współczynniki pierwszego wiersza sumują się do $1$, więc dla szarego piksela $R=G=B=c$ mamy $Y=c$;
+  \item współczynniki drugiego i trzeciego wiersza sumują się do $0$, więc dla szarego piksela $C_b=C_r=128$ (,,brak koloru'' to środek skali);
+  \item macierz $M$ jest odwracalna, więc przekształcenie odwrotne to $p = M^{-1}(q-b)$, gdzie $q=(Y,C_b,C_r)$. Powrót do RGB jest dokładny z dokładnością do błędów zaokrągleń rzędu $10^{-13}$.
+\end{itemize}
+
+\subsection{Mnożenie macierzy dla całego obrazu naraz}
+Nie trzeba pisać pętli po pikselach. Jeżeli \kod{rgb} ma kształt $(M,N,3)$, to w NumPy wyrażenie \py{rgb @ M.T} mnoży \emph{każdy} wektor $p$ (ostatnią oś) przez macierz: dla wektora wierszowego $p^T$ mamy $p^T M^T = (Mp)^T$. Wynik ma znów kształt $(M,N,3)$, a dodanie wektora $b$ działa dzięki rozgłaszaniu (\emph{broadcasting}) na wszystkie piksele.
+
+\subsection{Wyświetlanie: skala stała a skala dopasowana}
+Funkcja wyświetlająca musi zdecydować, jaka liczba jest czarna, a jaka biała.
+\begin{itemize}
+  \item \textbf{Skala stała}: $0\mapsto$ czerń, $255\mapsto$ biel. Widzimy prawdziwe jasności.
+  \item \textbf{Skala dopasowana} (jak \kod{imagesc} w Matlabie): najmniejsza wartość w danych jest czarna, największa biała. Przydaje się dla tablic, które nie są jasnościami (widma, gradienty, fazy), ale ukrywa prawdziwy poziom jasności: obraz podzielony przez 4 wygląda tak samo jak oryginał.
+\end{itemize}
+
+\begin{zycie}[: czytnik kodów kreskowych]
+Sklepowy skaner kodów kreskowych robi dokładnie to, co sekcja notebooka ,,Pixel values along one row'': odczytuje jasność wzdłuż jednej linii obrazu. Paski kodu to ciemne odcinki (małe wartości), przerwy to jasne odcinki (duże wartości). Na wykresie profilu wiersza obrazu \kod{camera} jest to samo zjawisko: niebo daje prawie stałą krzywą, a krawędzie płaszcza fotografa dają nagłe skoki.
+\end{zycie}
+
+\begin{zycie}[: JPEG w telefonie]
+Zdjęcie z telefonu zapisane jako JPEG przechodzi dokładnie przez \kod{rgb\_to\_ycbcr}. Kanały $C_b$ i $C_r$ zapisuje się potem w dwa razy mniejszej rozdzielczości w każdym kierunku, bo w notebooku widać, że są ,,płaskie i rozmyte'': oko i tak nie zauważy straty. To pierwsza oszczędność miejsca, zanim zacznie się właściwa kompresja.
+\end{zycie}
+
+\begin{zycie}[: zbyt ciemne zdjęcie a podgląd w aplikacji]
+Sekcja ,,Fixed and scaled display'' pokazuje, że obraz o wartościach w $[0,64]$ wygląda ciemno w skali stałej i ,,normalnie'' w skali dopasowanej. Podobnie działa automatyczna korekta podglądu w aparacie: rozciąga zakres jasności tego, co widać, choć zapisane wartości pikseli wcale się nie zmieniły.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 0: środowisko (15 min)}
+Studenci pracują z katalogu głównego repozytorium.
+\begin{lstlisting}[language=bash]
+python -m venv .venv
+# Linux / macOS:
+source .venv/bin/activate
+# Windows (PowerShell):
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+jupyter lab
+\end{lstlisting}
+Plik \kod{requirements.txt} instaluje NumPy, SciPy, Matplotlib, PyWavelets, scikit-image, imageio oraz narzędzia (pytest, ruff, mypy, JupyterLab), a na końcu sam pakiet kursu w trybie edytowalnym (\kod{-e .}). Tryb edytowalny oznacza, że zmiany w plikach \kod{src/wavelets\_lab/*.py} są widoczne bez ponownej instalacji (wystarczy zrestartować jądro notebooka).
+
+Pokazujemy strukturę: \kod{src/wavelets\_lab/} (moduły z funkcjami), \kod{tests/} (testy pytest), \kod{notebooks/} (notebooki, które \emph{tylko wywołują} funkcje z pakietu).
+
+\subsection{Krok 1: nagłówek modułu \kod{images.py}}
+Studenci tworzą plik \kod{src/wavelets\_lab/images.py} i piszą importy oraz stałe.
+\begin{lstlisting}
+"""Images as arrays and basic pixel operations (weeks 1-2)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import imageio.v3 as iio
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.axes import Axes
+from numpy.typing import ArrayLike, NDArray
+from skimage import data
+
+FloatArray = NDArray[np.float64]
+
+MAX_INTENSITY = 255.0
+
+# ITU-R BT.601 (JPEG) conversion matrix from RGB to YCbCr.
+_RGB_TO_YCBCR = np.array(
+    [
+        [0.299, 0.587, 0.114],
+        [-0.168736, -0.331264, 0.5],
+        [0.5, -0.418688, -0.081312],
+    ]
+)
+_YCBCR_OFFSET = np.array([0.0, 128.0, 128.0])
+\end{lstlisting}
+Do omówienia: \py{from __future__ import annotations} pozwala pisać adnotacje typów w nowej składni (\py{str | None}) także w starszych wersjach Pythona; \kod{FloatArray} to alias typu ,,tablica NumPy liczb \kod{float64}'', używany w adnotacjach; podkreślenie na początku nazwy (\kod{\_RGB\_TO\_YCBCR}) oznacza, że to szczegół wewnętrzny modułu.
+
+\subsection{Krok 2: konwersje typów \kod{to\_float} i \kod{to\_uint8}}
+\begin{lstlisting}
+def to_float(image: ArrayLike) -> FloatArray:
+    """Convert an image to ``float64`` on the scale ``[0, 255]``."""
+    array = np.asarray(image)
+    if array.dtype == np.bool_:
+        return array.astype(np.float64) * MAX_INTENSITY
+    if np.issubdtype(array.dtype, np.floating) and array.size > 0:
+        if array.min() >= 0.0 and array.max() <= 1.0:
+            return array.astype(np.float64) * MAX_INTENSITY
+    return array.astype(np.float64)
+
+
+def to_uint8(image: ArrayLike) -> NDArray[np.uint8]:
+    """Round an image and clip it to ``[0, 255]`` as ``uint8``."""
+    return np.clip(np.rint(np.asarray(image, dtype=np.float64)), 0, 255).astype(
+        np.uint8
+    )
+\end{lstlisting}
+Do omówienia: \kod{to\_float} rozpoznaje trzy przypadki. Obraz logiczny (\kod{True}/\kod{False}) zamienia na $255/0$; obraz zmiennoprzecinkowy na skali jednostkowej $[0,1]$ (tak zwraca go część funkcji scikit-image) mnoży przez 255; pozostałe tylko rzutuje. W \kod{to\_uint8} kolejność jest ważna: najpierw zaokrąglenie, potem obcięcie, na końcu rzutowanie. Bez \kod{np.clip} wartość 260 zamieniłaby się w 4.
+
+\begin{pytanie}
+Co zwróci \py{np.array([200], dtype=np.uint8) + np.array([100], dtype=np.uint8)}? Dlaczego? (Odpowiedź: \kod{array([44], dtype=uint8)}, bo $300 \bmod 256 = 44$.)
+\end{pytanie}
+
+\subsection{Krok 3: wczytywanie obrazów testowych \kod{load\_test\_image}}
+\begin{lstlisting}
+def load_test_image(name: str = "camera") -> FloatArray:
+    """Load a licence-free test image from :mod:`skimage.data`."""
+    loader = getattr(data, name, None)
+    if loader is None or not callable(loader):
+        raise ValueError(f"skimage.data has no test image called {name!r}")
+    return to_float(loader())
+\end{lstlisting}
+Do omówienia: w \kod{skimage.data} każdy obraz to \emph{funkcja} (np. \py{data.camera()}), więc szukamy funkcji po nazwie tekstowej przez \kod{getattr}. Trzeci argument \kod{None} sprawia, że brak nazwy nie kończy się wyjątkiem \kod{AttributeError}, tylko daje \kod{None}, a my zgłaszamy czytelny \kod{ValueError}. Zapis \kod{\{name!r\}} w f-stringu wstawia nazwę w cudzysłowie.
+
+\subsection{Krok 4: wyświetlanie \kod{show\_image}}
+\begin{lstlisting}
+def show_image(
+    image: ArrayLike,
+    title: str | None = None,
+    ax: Axes | None = None,
+    scaled: bool = False,
+    xlabel: str = "column [pixel]",
+    ylabel: str = "row [pixel]",
+) -> Axes:
+    """Display an image with a 256-level grey colour map and labelled axes."""
+    array = np.asarray(image, dtype=np.float64)
+    if ax is None:
+        _, ax = plt.subplots()
+    if array.ndim == 3:
+        ax.imshow(to_uint8(array))
+    else:
+        limits = (None, None) if scaled else (0.0, MAX_INTENSITY)
+        ax.imshow(
+            array,
+            cmap=plt.get_cmap("gray", 256),
+            vmin=limits[0],
+            vmax=limits[1],
+        )
+    if title is not None:
+        ax.set_title(title)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    return ax
+\end{lstlisting}
+Do omówienia: argument \kod{ax} pozwala rysować kilka obrazów w jednej figurze (panele z \kod{plt.subplots}). Obraz kolorowy przekazujemy do \kod{imshow} jako bajty, bo Matplotlib interpretuje tablicę \kod{float} o kształcie $(M,N,3)$ jako wartości z $[0,1]$. Dla obrazu w szarościach \kod{vmin=0}, \kod{vmax=255} wymuszają skalę stałą; \kod{None} oznacza ,,weź minimum i maksimum danych''.
+
+\subsection{Krok 5: notebook, wczytanie i wyświetlenie obrazów}
+Pierwsza komórka notebooka importuje biblioteki i moduł kursu:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import images
+\end{lstlisting}
+Wczytanie i inspekcja:
+\begin{lstlisting}
+camera = images.load_test_image("camera")
+astronaut = images.load_test_image("astronaut")
+camera.shape, camera.dtype, camera.min(), camera.max(), astronaut.shape
+\end{lstlisting}
+\begin{oczekiwane}
+Krotka: \kod{(512, 512)}, \kod{dtype('float64')}, minimum i maksimum z przedziału $[0,255]$, \kod{(512, 512, 3)}. Ostatnia linia komórki Jupytera jest wyświetlana automatycznie, dlatego nie trzeba pisać \kod{print}.
+\end{oczekiwane}
+Wyświetlenie obu obrazów obok siebie:
+\begin{lstlisting}
+fig, axes = plt.subplots(1, 2, figsize=(10, 5))
+images.show_image(camera, "camera (greyscale)", ax=axes[0])
+images.show_image(astronaut, "astronaut (RGB)", ax=axes[1])
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Dwa panele z osiami ,,column [pixel]'' i ,,row [pixel]''. Na osi pionowej $0$ jest na górze.
+\end{oczekiwane}
+
+\subsection{Krok 6: profil jasności jednego wiersza}
+\begin{lstlisting}
+row = 200
+plt.figure(figsize=(10, 3))
+plt.plot(camera[row, :])
+plt.xlabel("column [pixel]")
+plt.ylabel("intensity (0 = black, 255 = white)")
+plt.title(f"row {row} of the camera image")
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Wykres funkcji jednej zmiennej: odcinki prawie stałe (niebo) przeplatane nagłymi skokami między małymi a dużymi wartościami (krawędzie płaszcza fotografa). To ważna intuicja na resztę kursu: krawędź w obrazie to skok funkcji, a w przyszłych tygodniach falki będą ,,wykrywać'' właśnie takie skoki.
+\end{oczekiwane}
+\begin{pytanie}
+Jak zmienić kod, żeby narysować profil \emph{kolumny} numer 300? (Odpowiedź: \py{camera[:, 300]}, a na osi poziomej numer wiersza.)
+\end{pytanie}
+
+\subsection{Krok 7: YCbCr w module}
+\begin{lstlisting}
+def _check_colour(image: ArrayLike) -> FloatArray:
+    array = np.asarray(image, dtype=np.float64)
+    if array.ndim != 3 or array.shape[2] != 3:
+        raise ValueError("expected a colour image of shape (rows, cols, 3)")
+    return array
+
+
+def rgb_to_ycbcr(image: ArrayLike) -> FloatArray:
+    """Convert an RGB image to the YCbCr colour space (ITU-R BT.601)."""
+    rgb = _check_colour(image)
+    return np.asarray(rgb @ _RGB_TO_YCBCR.T + _YCBCR_OFFSET, dtype=np.float64)
+
+
+def ycbcr_to_rgb(image: ArrayLike) -> FloatArray:
+    """Convert a YCbCr image back to RGB."""
+    ycbcr = _check_colour(image)
+    rgb = (ycbcr - _YCBCR_OFFSET) @ np.linalg.inv(_RGB_TO_YCBCR).T
+    return np.asarray(rgb, dtype=np.float64)
+\end{lstlisting}
+Do omówienia: transpozycja \kod{.T} bierze się z tego, że piksel jest zapisany jako wektor \emph{wierszowy} (ostatnia oś tablicy). Funkcja \kod{ycbcr\_to\_rgb} nie obcina wyniku do $[0,255]$, żeby można było zmierzyć błąd zaokrągleń.
+
+\subsection{Krok 8: notebook, kanały YCbCr i odwracalność}
+\begin{lstlisting}
+ycbcr = images.rgb_to_ycbcr(astronaut)
+fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+for index, name in enumerate(
+    ["Y (luminance)", "Cb (blue difference)", "Cr (red difference)"]
+):
+    images.show_image(ycbcr[:, :, index], name, ax=axes[index])
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+$Y$ wygląda jak zwykła czarno-biała fotografia i zawiera prawie wszystkie szczegóły. $C_b$ i $C_r$ są płaskie, szare (wokół 128) i rozmyte.
+\end{oczekiwane}
+\begin{lstlisting}
+np.abs(images.ycbcr_to_rgb(ycbcr) - astronaut).max()
+\end{lstlisting}
+\begin{oczekiwane}
+Liczba rzędu $10^{-13}$: maksimum modułu błędu (norma maksimum). Przekształcenie jest liniowe (afiniczne) z odwracalną macierzą, więc jest dokładne do błędów arytmetyki zmiennoprzecinkowej.
+\end{oczekiwane}
+
+\subsection{Krok 9: skala stała a skalowana}
+\begin{lstlisting}
+dark = camera / 4
+fig, axes = plt.subplots(1, 2, figsize=(10, 5))
+images.show_image(dark, "fixed scale [0, 255]", ax=axes[0])
+images.show_image(dark, "scaled to the data", ax=axes[1], scaled=True)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Lewy panel jest ciemny (wartości tylko w $[0,64]$), prawy wygląda jak oryginał. Wniosek: przy porównywaniu jasności zawsze używamy skali stałej; skalę dopasowaną stosujemy dla wielkości, które nie są jasnościami.
+\end{oczekiwane}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Podstawowa biblioteka obliczeń numerycznych. Jej centralny obiekt to \kod{numpy.ndarray}: wielowymiarowa tablica liczb jednego typu, przechowywana w ciągłym bloku pamięci. Operacje na całych tablicach (dodawanie, mnożenie, funkcje matematyczne) wykonują się w skompilowanym kodzie C, dlatego są szybkie i nie wymagają pętli w Pythonie.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Biblioteka wykresów. Moduł \kod{pyplot} udostępnia funkcje w stylu Matlaba. Hierarchia obiektów: \kod{Figure} (całe okno lub obrazek) zawiera jeden lub więcej obiektów \kod{Axes} (panel z osiami), na których rysujemy.
+  \item[scikit-image (\kod{from skimage import data})] Biblioteka przetwarzania obrazów. Na tych zajęciach używamy tylko modułu \kod{skimage.data} z obrazami testowymi na wolnej licencji (zastępują one klasyczny obraz ,,Lena'').
+  \item[imageio (\kod{import imageio.v3 as iio})] Czytanie i zapis plików graficznych; importowany w module na potrzeby funkcji zapisu i odczytu plików, nieużywanych jeszcze w tym notebooku.
+  \item[\kod{wavelets\_lab}] Pakiet kursu w \kod{src/wavelets\_lab/}. Każdy tydzień dodaje do niego moduł; notebooki tylko wywołują jego funkcje.
+\end{description}
+
+\subsection{Obiekt \kod{numpy.ndarray} i funkcje NumPy}
+\funkcja{np.asarray(a, dtype=None)}{NumPy}
+Zamienia dowolny obiekt ,,tablicopodobny'' (listę, krotkę, tablicę) na \kod{ndarray}. Jeżeli \kod{a} jest już tablicą właściwego typu, nie kopiuje danych. Argument \kod{dtype} wymusza typ elementów, np. \kod{np.float64}. To pierwsza linia prawie każdej funkcji kursu: dzięki niej funkcje przyjmują także zwykłe listy.
+
+\funkcja{a.shape, a.ndim, a.dtype, a.size}{atrybuty ndarray}
+\kod{shape} to krotka rozmiarów (np. \kod{(512, 512, 3)}), \kod{ndim} liczba wymiarów (2 lub 3), \kod{dtype} typ elementów (\kod{uint8}, \kod{float64}, \kod{bool}), \kod{size} łączna liczba elementów.
+
+\funkcja{a.min(), a.max()}{metody ndarray}
+Najmniejszy i największy element tablicy (po wszystkich osiach).
+
+\funkcja{a.astype(dtype)}{metoda ndarray}
+Zwraca \emph{kopię} tablicy przekonwertowaną na inny typ. Przy rzutowaniu \kod{float} $\to$ \kod{uint8} część ułamkowa jest odrzucana, a wartości spoza zakresu ,,zawijają się'', dlatego wcześniej trzeba zaokrąglić i obciąć.
+
+\funkcja{np.issubdtype(dtype, np.floating)}{NumPy}
+Sprawdza, czy typ należy do rodziny typów (tu: wszystkie typy zmiennoprzecinkowe, \kod{float16}, \kod{float32}, \kod{float64}).
+
+\funkcja{np.rint(x)}{NumPy}
+Zaokrągla element po elemencie do najbliższej liczby całkowitej (wynik pozostaje typu \kod{float}). Połówki zaokrągla do liczby parzystej: \kod{np.rint(2.5) == 2.0}.
+
+\funkcja{np.clip(x, low, high)}{NumPy}
+Obcina wartości: mniejsze od \kod{low} zastępuje przez \kod{low}, większe od \kod{high} przez \kod{high}.
+
+\funkcja{A @ B}{operator mnożenia macierzy (NumPy)}
+Mnożenie macierzowe. Dla tablicy o kształcie $(M,N,3)$ i macierzy $3\times 3$ mnoży każdy wektor z ostatniej osi przez macierz. Nie mylić z \kod{A * B}, które mnoży element po elemencie.
+
+\funkcja{A.T}{atrybut ndarray}
+Transpozycja macierzy.
+
+\funkcja{np.linalg.inv(A)}{NumPy, moduł algebry liniowej}
+Macierz odwrotna do macierzy kwadratowej $A$; zgłasza \kod{LinAlgError}, gdy $A$ jest osobliwa.
+
+\funkcja{np.abs(x)}{NumPy}
+Moduł (wartość bezwzględna) element po elemencie. \kod{np.abs(a - b).max()} to norma maksimum różnicy dwóch tablic.
+
+\funkcja{a[w, :], a[:, k], a[:, :, c]}{indeksowanie ndarray}
+Indeksowanie wycinkami: dwukropek oznacza ,,wszystkie indeksy w tej osi''. \kod{camera[200, :]} to wiersz 200, \kod{ycbcr[:, :, 0]} to kanał $Y$. Kolejność to zawsze \kod{[wiersz, kolumna]}, nie $(x,y)$. Wycinek jest \emph{widokiem} na te same dane, nie kopią.
+
+\funkcja{Broadcasting (rozgłaszanie)}{reguła NumPy}
+Działanie na tablicach o różnych kształtach: tablica \kod{(512, 512, 3)} plus wektor \kod{(3,)} dodaje wektor do każdego piksela. Wymiary porównuje się od końca; muszą być równe lub równe 1.
+
+\subsection{Matplotlib}
+\funkcja{plt.subplots(nrows=1, ncols=1, figsize=None)}{matplotlib.pyplot}
+Tworzy figurę z siatką paneli i zwraca parę \kod{(fig, axes)}. Dla jednego panelu \kod{axes} to pojedynczy obiekt \kod{Axes}, dla wielu tablica takich obiektów (\kod{axes[0]}, \kod{axes[1]}). \kod{figsize=(szerokość, wysokość)} w calach.
+
+\funkcja{plt.figure(figsize=None)}{matplotlib.pyplot}
+Tworzy nową, pustą figurę; kolejne wywołania \kod{plt.plot} rysują na jej bieżącym panelu.
+
+\funkcja{ax.imshow(X, cmap=None, vmin=None, vmax=None)}{matplotlib.axes.Axes}
+Rysuje tablicę jako obraz. Dla tablicy 2D każda liczba jest zamieniana na kolor przez mapę kolorów \kod{cmap}: wartości $\le$\kod{vmin} dostają pierwszy kolor mapy, $\ge$\kod{vmax} ostatni. Gdy \kod{vmin}, \kod{vmax} są \kod{None}, przyjmuje się minimum i maksimum danych. Dla tablicy $(M,N,3)$ typu \kod{uint8} wartości są kolorami RGB bezpośrednio. Domyślnie wiersz 0 jest na górze.
+
+\funkcja{plt.get\_cmap("gray", 256)}{matplotlib.pyplot}
+Mapa kolorów od czerni do bieli z 256 poziomami, czyli dokładnie tyle, ile poziomów ma obraz zapisany w bajtach.
+
+\funkcja{ax.set\_title, ax.set\_xlabel, ax.set\_ylabel}{matplotlib.axes.Axes}
+Tytuł panelu i podpisy osi. Zasada kursu: każdy wykres ma podpisane obie osie, z jednostkami, jeśli istnieją.
+
+\funkcja{plt.plot(y)}{matplotlib.pyplot}
+Rysuje łamaną przez punkty $(i, y_i)$, $i=0,1,\dots$. Z dwoma argumentami \kod{plt.plot(x, y)} używa podanych odciętych.
+
+\funkcja{plt.xlabel, plt.ylabel, plt.title}{matplotlib.pyplot}
+Odpowiedniki metod \kod{set\_\dots} dla bieżącego panelu.
+
+\funkcja{plt.tight\_layout(), plt.show()}{matplotlib.pyplot}
+Pierwsza poprawia odstępy, żeby podpisy paneli się nie nakładały; druga wyświetla figurę.
+
+\subsection{Elementy języka Python}
+\funkcja{getattr(obiekt, nazwa, domyślna)}{wbudowana}
+Pobiera atrybut obiektu po nazwie zapisanej w napisie; gdy go nie ma, zwraca wartość domyślną.
+
+\funkcja{callable(x)}{wbudowana}
+\kod{True}, gdy \kod{x} można wywołać jak funkcję.
+
+\funkcja{f"..."}{f-string}
+Napis z wstawionymi wartościami wyrażeń: \kod{f"row \{row\}"}. Modyfikator \kod{!r} wstawia reprezentację (dla napisu: w cudzysłowie).
+
+\funkcja{enumerate(lista)}{wbudowana}
+W pętli daje pary \kod{(indeks, element)}.
+
+\funkcja{raise ValueError(...)}{instrukcja}
+Zgłasza wyjątek z komunikatem, gdy argument ma złą wartość.
+
+\funkcja{Adnotacje typów: ArrayLike, NDArray[np.float64], str | None}{numpy.typing, Python}
+Opisują typy argumentów i wyniku; nie zmieniają działania programu, ale sprawdza je narzędzie \kod{mypy}. \kod{ArrayLike} to ,,cokolwiek, co przyjmie \kod{np.asarray}''.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.images} z tych zajęć}
+\funkcja{load\_test\_image(name="camera") -> FloatArray}{wavelets\_lab.images}
+Wczytuje obraz testowy z \kod{skimage.data} (\kod{"camera"}: $512\times512$ w szarościach, \kod{"astronaut"}: $512\times512\times3$ kolorowy, także \kod{"coins"}, \kod{"checkerboard"}). Zwraca \kod{float64} na $[0,255]$; dla nieznanej nazwy zgłasza \kod{ValueError}.
+
+\funkcja{to\_float(image) -> FloatArray}{wavelets\_lab.images (pomocnicza)}
+Sprowadza obraz do konwencji kursu: \kod{bool} $\to\{0,255\}$, \kod{float} na $[0,1]\to$ pomnożony przez 255, reszta tylko rzutowana na \kod{float64}.
+
+\funkcja{to\_uint8(image) -> NDArray[np.uint8]}{wavelets\_lab.images (pomocnicza)}
+Zaokrągla, obcina do $[0,255]$ i rzutuje na bajty.
+
+\funkcja{show\_image(image, title=None, ax=None, scaled=False, xlabel="column [pixel]", ylabel="row [pixel]") -> Axes}{wavelets\_lab.images}
+Wyświetla obraz w szarościach lub RGB z podpisanymi osiami. \kod{scaled=True} dopasowuje skalę do danych. Zwraca panel \kod{Axes}.
+
+\funkcja{rgb\_to\_ycbcr(image) -> FloatArray}{wavelets\_lab.images}
+RGB $\to$ YCbCr według BT.601; kanały w ostatniej osi w kolejności $Y, C_b, C_r$. Zgłasza \kod{ValueError} dla złego kształtu.
+
+\funkcja{ycbcr\_to\_rgb(image) -> FloatArray}{wavelets\_lab.images}
+Przekształcenie odwrotne $p=M^{-1}(q-b)$, bez obcinania wyniku.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Indeksowanie \kod{image[x, y]} zamiast \kod{image[wiersz, kolumna]}: pierwsza współrzędna to oś pionowa.
+  \item Wyświetlanie obrazu w szarościach bez \kod{cmap="gray"}: Matplotlib użyje domyślnej, kolorowej mapy \kod{viridis}.
+  \item Wyświetlanie bez \kod{vmin}/\kod{vmax}: obraz ciemny wygląda poprawnie, bo \kod{imshow} domyślnie skaluje do danych.
+  \item Arytmetyka na \kod{uint8} (przepełnienie modulo 256). Rozwiązanie: \kod{to\_float} zaraz po wczytaniu.
+  \item Mnożenie \kod{rgb * M} zamiast \kod{rgb @ M.T}: daje błąd kształtów albo bezsensowny wynik.
+  \item Zapominanie o restarcie jądra po zmianie modułu: notebook używa starej wersji funkcji.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Ile bajtów zajmuje obraz \kod{astronaut} jako \kod{uint8}, a ile jako \kod{float64}? (Odp.: $512\cdot512\cdot3 = 786\,432$ B oraz 8 razy więcej, około 6 MB.)
+  \item Jaki kolor ma piksel o $Y=128$, $C_b=C_r=128$? (Szary, bo różnice kolorów są zerowe.)
+  \item Dlaczego \kod{ycbcr\_to\_rgb(rgb\_to\_ycbcr(x))} nie daje dokładnie \kod{x}, a różnica jest rzędu $10^{-13}$?
+  \item Narysuj profil wiersza 100 obrazu \kod{camera} i wskaż na wykresie miejsce odpowiadające krawędzi.
+  \item Wyświetl w jednej figurze kanały R, G i B obrazu \kod{astronaut} (\kod{astronaut[:, :, 0]} itd.) i porównaj je z kanałem $Y$.
+\end{enumerate}
+
+\end{document}

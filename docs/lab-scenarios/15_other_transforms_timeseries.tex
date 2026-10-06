@@ -1,0 +1,756 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+% Greek letters used in the notebook code (axis labels with theta and rho).
+\DeclareUnicodeCharacter{03B8}{\ensuremath{\theta}}
+\DeclareUnicodeCharacter{03C1}{\ensuremath{\rho}}
+\lstset{literate={ą}{{\k{a}}}1 {ć}{{\'c}}1 {ę}{{\k{e}}}1 {ł}{{\l{}}}1
+           {ń}{{\'n}}1 {ó}{{\'o}}1 {ś}{{\'s}}1 {ź}{{\'z}}1 {ż}{{\.z}}1
+           {Ą}{{\k{A}}}1 {Ć}{{\'C}}1 {Ę}{{\k{E}}}1 {Ł}{{\L{}}}1
+           {Ń}{{\'N}}1 {Ó}{{\'O}}1 {Ś}{{\'S}}1 {Ź}{{\'Z}}1 {Ż}{{\.Z}}1
+           {×}{{$\times$}}1 {→}{{$\to$}}1 {–}{{--}}1 {≈}{{$\approx$}}1
+           {θ}{{$\theta$}}1 {ρ}{{$\rho$}}1}
+\setlength{\emergencystretch}{3em}
+\ustawzajecia{15}{Inne transformaty i projekt: szereg czasowy w wielu skalach}{wavelets\_lab.transforms, wavelets\_lab.timeseries}{notebooks/15\_other\_transforms\_timeseries.ipynb}
+
+\begin{document}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item wie, czym jest transformata Radona i sinogram, i rozumie, że obraz da się odtworzyć z jego rzutów (filtrowana projekcja wsteczna);
+  \item zna postać normalną prostej $\rho = x\cos\theta + y\sin\theta$ i rozumie, jak transformata Hougha zamienia proste obrazu w jasne punkty akumulatora;
+  \item potrafi policzyć dyskretną transformatę Zaka przez zmianę kształtu tablicy i FFT oraz ją odwrócić;
+  \item rozkłada logarytm szeregu cen na addytywne składowe falkowe (\kod{pywt.wavedec}, \kod{pywt.waverec}, tryb \kod{periodization}) i grupuje je w skale duże, średnie i małe;
+  \item liczy korelację dwóch szeregów stóp zwrotu osobno w każdej skali i umie ją zinterpretować;
+  \item zna treść zadania projektowego (dane rzeczywiste) i wie, jakie funkcje do niego wykorzystać;
+  \item samodzielnie pisze moduły \kod{wavelets\_lab.transforms} i \kod{wavelets\_lab.timeseries}.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--5 min & Wprowadzenie: trzy ,,inne'' transformaty z sylabusa i projekt końcowy. \\
+5--25 min & Radon: teoria (rzut, sinogram, projekcja wsteczna), kod \kod{radon}, \kod{inverse\_radon}, komórka z fantomem. \\
+25--42 min & Hough: postać normalna prostej, głosowanie, kod \kod{hough\_lines}, \kod{strongest\_lines}, komórka z szachownicą. \\
+42--55 min & Zak: definicja, kod \kod{zak}, \kod{inverse\_zak}, komórka z kosinusem. \\
+55--75 min & Projekt, część 1: \kod{synthetic\_prices}, \kod{multiscale\_components}, \kod{group\_scales}, rozkład logarytmu ceny na skale. \\
+75--85 min & Projekt, część 2: \kod{scale\_correlations}, wykres korelacji w skalach. \\
+85--90 min & Zadanie projektowe na dane rzeczywiste, podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Transformata Radona: obraz widziany z wielu stron}
+Niech $f(x,y)$ będzie obrazem (gęstością), przy czym $x$ rośnie w prawo, a $y$ w górę, z początkiem układu w środku obrazu. Ustalmy kąt $\theta$ i liczbę $t$. Zbiór punktów
+\[
+  \{(x,y):\ x\cos\theta + y\sin\theta = t\}
+\]
+to prosta prostopadła do wektora $(\cos\theta,\sin\theta)$, odległa o $t$ od środka. \textbf{Transformata Radona} to całka z obrazu wzdłuż tej prostej:
+\[
+  (\mathcal{R}f)(\theta,t) = \int_{x\cos\theta+y\sin\theta=t} f \, ds .
+\]
+Dla ustalonego $\theta$ funkcja $t\mapsto(\mathcal{R}f)(\theta,t)$ to \textbf{rzut} (projekcja) obrazu: tak wygląda ,,cień'' obiektu prześwietlonego równoległą wiązką. W wersji dyskretnej całkę zastępuje suma pikseli wzdłuż prostej. Ułożone obok siebie rzuty dla $\theta=0^\circ,1^\circ,\dots,179^\circ$ tworzą obraz zwany \textbf{sinogramem}: wiersz to położenie $t$ na detektorze, kolumna to kąt.
+
+Skąd nazwa? Pojedynczy jasny punkt $(x_0,y_0)$ leży na prostej o parametrach $(\theta,t)$ wtedy i tylko wtedy, gdy $t = x_0\cos\theta + y_0\sin\theta$. To jest sinusoida w zmiennej $\theta$ (o amplitudzie $\sqrt{x_0^2+y_0^2}$). Każdy punkt obrazu rysuje więc w sinogramie fragment sinusoidy, a brzegi obiektu dają falujące krzywe.
+
+Dwie proste własności, które sprawdzimy liczbowo:
+\begin{itemize}
+  \item suma każdego rzutu jest równa sumie całego obrazu (każdy piksel trafia do dokładnie jednej prostej z rodziny równoległych): ,,masa'' się zachowuje;
+  \item przy $\theta=0$ proste są pionowe, więc rzut to sumy kolumn obrazu; przy $\theta=90^\circ$ proste są poziome i rzut to sumy wierszy.
+\end{itemize}
+
+\subsection{Odwracanie: filtrowana projekcja wsteczna}
+Naiwny pomysł: każdą wartość rzutu $(\mathcal{R}f)(\theta,t)$ ,,rozsmarować'' z powrotem wzdłuż jej prostej i zsumować po wszystkich kątach (\emph{projekcja wsteczna}):
+\[
+  (Bg)(x,y) = \int_0^{\pi} g(\theta,\, x\cos\theta + y\sin\theta)\, d\theta .
+\]
+Daje to obraz mocno rozmyty, bo środek obiektu dostaje wkład z każdego kąta. Rozmycie usuwa się, filtrując wcześniej każdy rzut filtrem ,,rampowym'': w dziedzinie Fouriera mnoży się go przez $|\omega|$, czyli wzmacnia wysokie częstotliwości. Uzasadnia to \emph{twierdzenie o przekroju}: jednowymiarowa transformata Fouriera rzutu pod kątem $\theta$ to przekrój dwuwymiarowej transformaty Fouriera obrazu wzdłuż prostej o tym samym kierunku. Przekroje gęsto pokrywają okolice zera, a rzadko wysokie częstotliwości; czynnik $|\omega|$ wyrównuje tę nierówność. Wzór na rekonstrukcję:
+\[
+  f(x,y) \approx \int_0^\pi \big(h * \mathcal{R}f(\theta,\cdot)\big)(x\cos\theta+y\sin\theta)\, d\theta,
+  \qquad \widehat{h}(\omega)=|\omega| .
+\]
+Przy skończonej liczbie kątów (u nas 180) i dyskretnym obrazie rekonstrukcja jest przybliżona: zostają drobne smugi i niewielkie ujemne wartości przy krawędziach.
+
+\begin{zycie}[: tomograf komputerowy]
+Tomograf (CT) obraca lampę rentgenowską i rząd detektorów wokół pacjenta. Dla każdego kąta detektor mierzy, jak bardzo wiązka została osłabiona wzdłuż każdej prostej, czyli właśnie całkę z gęstości tkanek: jedną kolumnę sinogramu. Komputer tomografu wykonuje potem filtrowaną projekcję wsteczną, jak \kod{inverse\_radon}. Fantom z notebooka (elipsa z ciemniejszym prostokątem) to uproszczony model przekroju ciała z obszarem o innej gęstości; ,,fantomami'' nazywa się też prawdziwe obiekty testowe, którymi kalibruje się tomografy.
+\end{zycie}
+
+\subsection{Transformata Hougha: proste jako punkty}
+Każdą prostą na płaszczyźnie można zapisać w \textbf{postaci normalnej}
+\[
+  \rho = x\cos\theta + y\sin\theta,\qquad \theta\in[-90^\circ,90^\circ),\ \rho\in\mathbb{R},
+\]
+gdzie $\rho$ to odległość ze znakiem od początku układu, a $\theta$ kierunek normalnej. W module przyjmujemy współrzędne pikseli: $x$ = numer kolumny, $y$ = numer wiersza (rośnie w dół), początek w lewym górnym rogu. Wtedy:
+\begin{itemize}
+  \item prosta pionowa $x=c$ ma $\theta=0$, $\rho=c$;
+  \item prosta pozioma $y=r$ ma $\theta=-90^\circ$ i $\rho=-r$ (bo $\sin(-90^\circ)=-1$); kąt $+90^\circ$ nie należy do siatki $[-90^\circ,90^\circ)$.
+\end{itemize}
+Idea: zamiast szukać prostych w obrazie, każdy piksel krawędzi \emph{głosuje} na wszystkie proste przez siebie przechodzące. Dla piksela $(x_0,y_0)$ są to pary $(\theta,\ x_0\cos\theta+y_0\sin\theta)$: dla każdego kąta jedno $\rho$, czyli znów sinusoida. Głosy zbiera tablica (\textbf{akumulator}) indeksowana przez dyskretne $\rho$ i $\theta$. Jeśli w obrazie leży $n$ pikseli na jednej prostej, ich sinusoidy przecinają się w jednym punkcie $(\theta,\rho)$, który dostaje $n$ głosów i świeci jasno. Transformata Hougha jest więc ,,dyskretną transformatą Radona'' obrazu krawędzi: liczy, ile pikseli krawędzi leży na każdej prostej.
+
+\begin{zycie}[: asystent pasa ruchu]
+Kamera samochodowego asystenta utrzymania pasa widzi drogę z białymi liniami. Klasyczne rozwiązanie jest dokładnie takie jak w notebooku: detektor Canny'ego daje mapę krawędzi, transformata Hougha zbiera głosy, a najjaśniejsze punkty akumulatora (\kod{strongest\_lines}) podają kąt i położenie linii. Szachownica z notebooka to łatwiejszy przypadek: same linie pionowe i poziome, więc najjaśniejsze punkty leżą w kolumnach $\theta=0^\circ$ i $\theta=-90^\circ$ akumulatora.
+\end{zycie}
+
+\subsection{Dyskretna transformata Zaka}
+Weźmy sygnał $x[0],\dots,x[N-1]$ o długości $N=LM$. Ustalamy krok $L$ (\kod{period}). Dla każdego $n=0,\dots,L-1$ wybieramy próbki co $L$:
+$x[n],\, x[n+L],\, x[n+2L],\dots,\, x[n+(M-1)L]$, i liczymy ich dyskretną transformatę Fouriera:
+\[
+  Z[n,k] = \sum_{l=0}^{M-1} x[n+lL]\, e^{-2\pi i kl/M},\qquad n=0,\dots,L-1,\ k=0,\dots,M-1 .
+\]
+Wynik to tablica $L\times M$: pierwszy indeks to położenie w czasie (wewnątrz okresu $L$), drugi to częstotliwość. Jest to reprezentacja czasowo-częstotliwościowa na siatce $L\times M$, podstawowe narzędzie analizy układów Gabora (okienkowej transformaty Fouriera z tygodni o analizie czasowo-częstotliwościowej). Odwrotność jest natychmiastowa: odwrotna DFT w każdym wierszu oddaje próbki $x[n+lL]$, a potem wystarczy je ułożyć z powrotem w kolejności. Z tożsamości Parsevala dla DFT dostajemy $\sum_{n,k}|Z[n,k]|^2 = M\sum_j |x[j]|^2$.
+
+\textbf{Przykład z notebooka.} $x[j]=\cos(2\pi\cdot 3j/64)$, $N=64$, $L=8$, $M=8$. Wtedy
+\[
+  x[n+8l] = \cos\!\Big(\frac{2\pi\cdot 3n}{64} + \frac{2\pi\cdot 3l}{8}\Big),
+\]
+więc jako funkcja $l$ jest to kosinus o częstotliwości $3$ na $M=8$ próbkach. Jego DFT ma tylko dwa niezerowe współczynniki: $k=3$ i $k=M-3=5$, każdy o module $M/2=4$, niezależnie od $n$. Na obrazie $|Z|$ widać więc dwa jasne pionowe pasy.
+
+\begin{zycie}[: próbki co tydzień]
+Reorganizacja \kod{reshape(-1, period).T} to to samo, co ułożenie codziennych pomiarów w tabelę ,,tydzień $\times$ dzień tygodnia'' i patrzenie osobno na każdy dzień: same poniedziałki, same wtorki itd. Transformata Zaka sprawdza, z jaką częstotliwością zmieniają się wartości w każdym takim wierszu. Kosinus z notebooka zmienia się tak samo w każdym wierszu, dlatego wszystkie wiersze $|Z|$ są identyczne.
+\end{zycie}
+
+\subsection{Projekt: szereg cen w wielu skalach}
+\paragraph{Log-ceny i stopy zwrotu.} Dla cen $P_d$ (dzień $d$) analizujemy logarytm $\log P_d$, bo zmiany procentowe stają się wtedy różnicami: dzienna logarytmiczna stopa zwrotu to
+\[
+  r_d = \log P_d - \log P_{d-1} \approx \frac{P_d-P_{d-1}}{P_{d-1}} .
+\]
+
+\paragraph{Syntetyczne ceny.} Funkcja \kod{synthetic\_prices} tworzy
+\[
+  \log P_d = \log 100 + 0.3\sin\frac{2\pi d}{500} + 0.05\sin\frac{2\pi d}{30} + \sum_{j\le d} 0.01\,\varepsilon_j,\qquad \varepsilon_j\sim N(0,1)\ \text{niezależne},
+\]
+czyli wolny cykl (500 dni sesyjnych, około dwa lata), cykl ,,miesięczny'' (30 dni) i błądzenie losowe z dziennym odchyleniem $1\%$.
+
+\paragraph{Rozkład na składowe.} Dyskretna transformata falkowa z $J$ poziomami daje współczynniki $[a_J, d_J, d_{J-1},\dots,d_1]$. Ponieważ odwrotna transformata jest liniowa, sygnał jest sumą rekonstrukcji z każdego pasma osobno:
+\[
+  x = \underbrace{A_J}_{\text{z } a_J} + \underbrace{D_J}_{\text{z } d_J} + \dots + \underbrace{D_1}_{\text{z } d_1},
+\]
+gdzie np. $D_j$ to wynik odwrotnej transformaty po wyzerowaniu wszystkich pasm poza $d_j$. To jest analiza wielorozdzielcza z tygodni o MRA, zapisana jako suma składowych o długości sygnału. Składowa $D_j$ opisuje wahania o okresach mniej więcej od $2^j$ do $2^{j+1}$ próbek, a $A_J$ trend o okresach powyżej $2^{J+1}$. Dla danych dziennych i $J=6$: $D_1$, $D_2$ to dni, $D_3$--$D_5$ tygodnie i miesiące ($8$--$64$ dni), $D_6$ i $A_6$ to skale powyżej $64$ dni. Falka \kod{db4} jest ortogonalna, więc w trybie \kod{periodization} składowe są wzajemnie ortogonalne i ich energie (sumy kwadratów) sumują się do energii sygnału.
+
+\paragraph{Brzegi.} Tryb \kod{periodization} traktuje szereg jak okresowy: po ostatnim dniu ,,wraca'' pierwszy. Jeżeli cena na końcu jest inna niż na początku, falki widzą w tym miejscu skok, co daje szpilki na brzegach składowych o małych i średnich skalach.
+
+\paragraph{Korelacja w skalach.} Współczynnik korelacji Pearsona dwóch ciągów $a,b$ to
+\[
+  \operatorname{corr}(a,b) = \frac{\sum_i (a_i-\bar a)(b_i-\bar b)}{\sqrt{\sum_i (a_i-\bar a)^2}\sqrt{\sum_i (b_i-\bar b)^2}}\in[-1,1].
+\]
+Liczymy go osobno dla każdej pary składowych $(D_j^{(a)}, D_j^{(b)})$. Jeśli $b = 0.5\,a + e$, gdzie $e$ jest niezależne od $a$ i w danej skali ma tę samą wariancję co $a$, to
+\[
+  \operatorname{corr}(a,b) = \frac{0.5\,\sigma^2}{\sigma\sqrt{0.25\,\sigma^2+\sigma^2}} = \frac{0.5}{\sqrt{1.25}}\approx 0.447 .
+\]
+Gdy w danej skali $a$ jest dużo silniejsze od $e$ (lub gdy oba szeregi mają tę samą deterministyczną składową), korelacja zbliża się do $1$. Tak właśnie wyjdzie w notebooku.
+
+\begin{zycie}[: dwa surowce na giełdzie]
+Rozdział 7 notatek porównuje ceny surowców i kursów walut. Inwestor długoterminowy pyta, czy dwa aktywa ,,chodzą razem'' w skali lat (składowa $A_6$, $D_6$), a spekulant dzienny, czy chodzą razem z dnia na dzień ($D_1$, $D_2$). Jedna liczba \kod{np.corrcoef} dla całych szeregów miesza te pytania; wykres słupkowy z notebooka odpowiada na każde osobno. W danych syntetycznych oba szeregi mają te same cykle 500- i 30-dniowe, więc słupki \kod{smooth}, \kod{d5}, \kod{d4} są wysokie.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 0: nagłówek modułu \kod{transforms.py}}
+Studenci tworzą plik \kod{src/wavelets\_lab/transforms.py}.
+\begin{lstlisting}
+"""Other transforms: Radon, Hough and Zak (week 15)."""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from skimage import transform
+
+FloatArray = NDArray[np.float64]
+ComplexArray = NDArray[np.complex128]
+\end{lstlisting}
+Do omówienia: \kod{skimage.transform} to moduł scikit-image z przekształceniami geometrycznymi i transformatami obrazu; korzystamy z dwóch jego funkcji, \kod{radon} i \kod{iradon}. Nowy alias \kod{ComplexArray} opisuje tablice liczb zespolonych (wynik transformaty Zaka).
+
+\subsection{Krok 1: \kod{radon} i \kod{inverse\_radon}}
+\begin{lstlisting}
+def radon(image: ArrayLike, angles: ArrayLike | None = None) -> FloatArray:
+    """Compute the Radon transform (sinogram) of an image."""
+    theta = np.arange(180.0) if angles is None else np.asarray(angles, dtype=float)
+    return np.asarray(
+        transform.radon(np.asarray(image, dtype=np.float64), theta=theta),
+        dtype=np.float64,
+    )
+
+
+def inverse_radon(sinogram: ArrayLike, angles: ArrayLike | None = None) -> FloatArray:
+    """Reconstruct an image by filtered back-projection."""
+    values = np.asarray(sinogram, dtype=np.float64)
+    theta = (
+        np.arange(float(values.shape[1]))
+        if angles is None
+        else np.asarray(angles, dtype=float)
+    )
+    return np.asarray(transform.iradon(values, theta=theta), dtype=np.float64)
+\end{lstlisting}
+Do omówienia: kąty podajemy w \textbf{stopniach} (tak chce scikit-image). Domyślnie \kod{radon} używa kątów $0,1,\dots,179$. W \kod{inverse\_radon} domyślne kąty to $0,1,\dots$ (po jednym na kolumnę), więc działa poprawnie tylko wtedy, gdy sinogram powstał z kroku $1^\circ$; w przeciwnym razie trzeba przekazać te same \kod{angles}. Wyrażenie \py{a if warunek else b} to wyrażenie warunkowe Pythona.
+
+\subsection{Krok 2: notebook, fantom, sinogram i rekonstrukcja}
+Pierwsza komórka notebooka:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import edges, images, timeseries, transforms
+\end{lstlisting}
+Komórka z transformatą Radona:
+\begin{lstlisting}
+size = 128
+rows, cols = np.mgrid[:size, :size] - size / 2
+phantom = ((rows / 40) ** 2 + (cols / 25) ** 2 <= 1).astype(float)
+phantom[50:60, 55:75] = 0.5
+sinogram = transforms.radon(phantom)
+fig, axes = plt.subplots(1, 3, figsize=(16, 5))
+images.show_image(phantom, "phantom", ax=axes[0], scaled=True)
+images.show_image(
+    sinogram,
+    "sinogram (Radon transform)",
+    ax=axes[1],
+    scaled=True,
+    xlabel="projection angle [deg]",
+    ylabel="detector position [pixel]",
+)
+images.show_image(
+    transforms.inverse_radon(sinogram),
+    "filtered back-projection",
+    ax=axes[2],
+    scaled=True,
+)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \py{np.mgrid[:size, :size]} daje tablicę o kształcie $(2,128,128)$ z numerami wierszy i kolumn; po odjęciu $64$ i rozpakowaniu \kod{rows}, \kod{cols} mają wartości od $-64$ do $63$ (środek obrazu w zerze). Nierówność $(r/40)^2+(c/25)^2\le 1$ to wnętrze elipsy o półosiach $40$ (pionowo) i $25$ (poziomo); wynik logiczny zamieniamy na $0/1$ przez \kod{astype(float)}. Prostokąt w wierszach $50$--$59$ i kolumnach $55$--$74$ dostaje gęstość $0.5$. Wszystkie trzy panele mają \kod{scaled=True}, bo wartości nie są jasnościami z $[0,255]$, tylko gęstościami ($0$--$1$) lub sumami (do kilkudziesięciu).
+
+\begin{oczekiwane}
+\begin{itemize}
+  \item Sinogram ma kształt \kod{(128, 180)}: 128 położeń detektora, 180 kątów. Wartości od $0$ do $76$.
+  \item Suma każdej kolumny sinogramu jest (z dokładnością do interpolacji) równa sumie fantomu, $3031$: rzut zachowuje ,,masę''.
+  \item Kolumna $\theta=0^\circ$ (sumy kolumn obrazu, proste pionowe) ma maksimum $76$: wysokość elipsy (ok.\ 81 pikseli) minus $10\cdot0.5$ z prostokąta. Kolumna $\theta=90^\circ$ ma maksimum $51$: szerokość elipsy. Dlatego jasny pas sinogramu jest najszerszy przy $0^\circ$ i $180^\circ$, a najwęższy przy $90^\circ$; jego brzegi to łagodne krzywe przypominające sinusoidy, a ciemniejsza smuga w środku pochodzi od prostokąta.
+  \item Rekonstrukcja ma kształt \kod{(128, 128)}; w środku elipsy wartość około $1.00$, w prostokącie około $0.50$. Średni błąd kwadratowy względem fantomu to około $0.033$, największy błąd (około $0.52$) występuje na pikselach krawędzi; pojawiają się też słabe smugi i małe wartości ujemne (minimum około $-0.045$).
+\end{itemize}
+\end{oczekiwane}
+
+\begin{pytanie}
+Dlaczego scikit-image wymaga, żeby obraz był zerowy poza okręgiem wpisanym w kwadrat? (Odpowiedź: przy \kod{circle=True} rzuty liczone są tylko dla prostych przecinających ten okrąg; to, co leży w rogach, przy niektórych kątach ,,wypadałoby'' poza detektor. Nasz fantom mieści się w okręgu o promieniu 64, więc ostrzeżenie się nie pojawia.)
+\end{pytanie}
+
+\begin{pytanie}
+Co się stanie, jeżeli policzymy \py{transforms.radon(phantom, np.arange(0, 180, 4))}, a potem \py{transforms.inverse_radon(sinogram)} bez kątów? (Odpowiedź: funkcja przyjmie kąty $0,1,\dots,44$ zamiast $0,4,\dots,176$, więc rekonstrukcja będzie błędna. Trzeba przekazać te same kąty.)
+\end{pytanie}
+
+\subsection{Krok 3: \kod{hough\_lines} i \kod{strongest\_lines}}
+\begin{lstlisting}
+def hough_lines(
+    edges: ArrayLike, n_angles: int = 180
+) -> tuple[NDArray[np.int_], FloatArray, FloatArray]:
+    """Accumulate the Hough transform of a binary edge map."""
+    mask = np.asarray(edges, dtype=bool)
+    angles = np.deg2rad(np.linspace(-90.0, 90.0, n_angles, endpoint=False))
+    diagonal = int(np.ceil(np.hypot(*mask.shape)))
+    rhos = np.arange(-diagonal, diagonal + 1, dtype=np.float64)
+    accumulator = np.zeros((rhos.size, angles.size), dtype=int)
+    rows, cols = np.nonzero(mask)
+    votes = np.rint(
+        np.outer(cols, np.cos(angles)) + np.outer(rows, np.sin(angles))
+    ).astype(int)
+    for index in range(angles.size):
+        np.add.at(accumulator[:, index], votes[:, index] + diagonal, 1)
+    return accumulator, angles, rhos
+
+
+def strongest_lines(
+    accumulator: ArrayLike, angles: ArrayLike, rhos: ArrayLike, count: int = 1
+) -> list[tuple[float, float]]:
+    """Return the parameters of the lines with the most votes."""
+    votes = np.asarray(accumulator)
+    order = np.argsort(votes, axis=None)[::-1][:count]
+    rho_idx, angle_idx = np.unravel_index(order, votes.shape)
+    theta = np.asarray(angles, dtype=np.float64)
+    rho = np.asarray(rhos, dtype=np.float64)
+    return [
+        (float(theta[a]), float(rho[r]))
+        for r, a in zip(rho_idx, angle_idx, strict=True)
+    ]
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item Zakres $\rho$: dla piksela w obrazie $|\rho|\le\sqrt{\text{wiersze}^2+\text{kolumny}^2}$, więc wystarczą wartości od $-D$ do $D$, gdzie $D$ to przekątna zaokrąglona w górę. \py{np.hypot(*mask.shape)} rozpakowuje krotkę kształtu na dwa argumenty.
+  \item \py{np.outer(cols, np.cos(angles))} ma kształt (liczba pikseli, liczba kątów): jednym działaniem liczymy $\rho$ dla \emph{wszystkich} pikseli i \emph{wszystkich} kątów, bez podwójnej pętli.
+  \item Indeks wiersza akumulatora to $\rho + D$ (przesunięcie, bo indeksy nie mogą być ujemne).
+  \item \kod{np.add.at} zamiast \py{accumulator[idx, j] += 1}: przy powtarzających się indeksach (wiele pikseli głosuje na to samo $\rho$) zwykłe przypisanie doda $1$ tylko raz, a \kod{np.add.at} doda tyle razy, ile razy indeks się powtarza.
+  \item W \kod{strongest\_lines}: \py{np.argsort(votes, axis=None)} sortuje spłaszczoną tablicę rosnąco, \py{[::-1]} odwraca kolejność, \py{[:count]} bierze \kod{count} największych; \kod{np.unravel\_index} zamienia indeksy płaskie z powrotem na pary (wiersz, kolumna).
+\end{itemize}
+
+\subsection{Krok 4: notebook, krawędzie szachownicy i akumulator}
+Przypomnienie z tygodnia 3: funkcja \kod{edges.canny} (wygładzenie maską Gaussa $5\times5$, gradient Sobela, kwantyzacja kierunku, tłumienie niemaksymalne, progowanie z histerezą):
+\begin{lstlisting}
+def canny(
+    image: ArrayLike,
+    low: float = 20.0,
+    high: float = 50.0,
+    smoothing: int = 5,
+) -> BoolArray:
+    """Detect edges with the Canny algorithm."""
+    smoothed = gaussian_filter(image, size=smoothing)
+    gx, gy = gradient(smoothed)
+    thin = non_maximum_suppression(
+        gradient_magnitude(gx, gy), quantize_direction(gx, gy)
+    )
+    return hysteresis_threshold(thin, low, high)
+\end{lstlisting}
+Komórka notebooka:
+\begin{lstlisting}
+checker = images.load_test_image("checkerboard")
+edge_map = edges.canny(checker, 20, 50)
+accumulator, angles, rhos = transforms.hough_lines(edge_map)
+fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+images.show_image(edge_map, "Canny edges", ax=axes[0], scaled=True)
+axes[1].imshow(accumulator, aspect="auto", extent=(-90, 90, rhos[-1], rhos[0]))
+axes[1].set_xlabel("angle θ [deg]")
+axes[1].set_ylabel("distance ρ [pixel]")
+axes[1].set_title("Hough accumulator")
+plt.tight_layout()
+plt.show()
+transforms.strongest_lines(accumulator, angles, rhos, 4)
+\end{lstlisting}
+Do omówienia: \kod{extent=(lewo, prawo, dół, góra)} nadaje osiom obrazu współrzędne zamiast numerów pikseli: kąty od $-90$ do $90$ w poziomie, $\rho$ od $D$ (dół) do $-D$ (góra), tak by $\rho$ rosło w dół, zgodnie z numeracją wierszy akumulatora. \kod{aspect="auto"} pozwala rozciągnąć prostokątny akumulator ($567\times180$) na cały panel. Tu nie używamy \kod{show\_image}, bo potrzebujemy \kod{extent}; dlatego akumulator ma domyślną kolorową mapę \kod{viridis}.
+
+\begin{oczekiwane}
+\begin{itemize}
+  \item Obraz \kod{checkerboard} ma kształt $200\times200$ (pola $25\times25$ pikseli). Mapa krawędzi Canny'ego to siatka linii pionowych i poziomych co 25 pikseli; ma $4633$ pikseli krawędzi.
+  \item Przekątna: $\lceil\sqrt{200^2+200^2}\rceil = \lceil 282.8\rceil = 283$, więc \kod{rhos} to $-283,\dots,283$ (567 wartości), a akumulator ma kształt \kod{(567, 180)} i krok kąta $1^\circ$.
+  \item Na akumulatorze widać jasne punkty w kolumnie $\theta=0^\circ$ (proste pionowe, $\rho>0$) i przy lewym brzegu, $\theta=-90^\circ$ (proste poziome, $\rho<0$); tło tworzą nakładające się sinusoidy głosów.
+  \item Wynik ostatniej linii: \kod{[(0.0, 75.0), (0.0, 175.0), (0.0, 25.0), (0.0, 125.0)]}: cztery proste pionowe $x=75,175,25,125$, każda z $183$ głosami (najwięcej w akumulatorze). Kolejne w rankingu są proste pionowe $x=150,100,50$ ($182$ głosy), potem poziome z $\theta=-90^\circ$, np.\ $\rho=-25$ ($180$ głosów).
+\end{itemize}
+\end{oczekiwane}
+
+\begin{pytanie}
+Dlaczego prosta pozioma w wierszu $25$ ma w akumulatorze $\rho=-25$, a nie $25$? (Odpowiedź: siatka kątów to $[-90^\circ,90^\circ)$, a dla $\theta=-90^\circ$ mamy $\rho = x\cdot 0 + y\cdot(-1) = -y$.)
+\end{pytanie}
+
+\subsection{Krok 5: \kod{zak} i \kod{inverse\_zak}}
+\begin{lstlisting}
+def zak(x: ArrayLike, period: int) -> ComplexArray:
+    """Compute the discrete Zak transform."""
+    signal = np.asarray(x, dtype=np.complex128)
+    if signal.size % period:
+        raise ValueError("the signal length must be divisible by period")
+    blocks = signal.reshape(-1, period).T
+    return np.asarray(np.fft.fft(blocks, axis=1), dtype=np.complex128)
+
+
+def inverse_zak(coefficients: ArrayLike) -> ComplexArray:
+    """Invert :func:`zak`."""
+    blocks = np.fft.ifft(np.asarray(coefficients, dtype=np.complex128), axis=1)
+    return np.asarray(blocks.T.reshape(-1), dtype=np.complex128)
+\end{lstlisting}
+Do omówienia: \py{signal.reshape(-1, period)} układa sygnał w wiersze długości $L$ (kolejne okresy); po transpozycji \kod{.T} wiersz $n$ to $x[n], x[n+L], x[n+2L],\dots$, kształt $(L,M)$. Wtedy \py{np.fft.fft(blocks, axis=1)} liczy DFT każdego wiersza osobno, dokładnie według wzoru na $Z[n,k]$. Warunek \py{if signal.size % period:} jest prawdziwy, gdy reszta z dzielenia jest niezerowa. Odwrotność to te same kroki w odwrotnej kolejności.
+
+\subsection{Krok 6: notebook, transformata Zaka kosinusa}
+\begin{lstlisting}
+x = np.cos(2 * np.pi * 3 * np.arange(64) / 64)
+z = transforms.zak(x, period=8)
+fig, ax = plt.subplots(figsize=(5, 4.5))
+images.show_image(
+    np.abs(z),
+    "|Zak transform|",
+    ax=ax,
+    scaled=True,
+    xlabel="frequency index k",
+    ylabel="time index n",
+)
+plt.show()
+z.shape, np.abs(transforms.inverse_zak(z) - x).max()
+\end{lstlisting}
+\begin{oczekiwane}
+Obraz $8\times8$ z dwiema białymi kolumnami w $k=3$ i $k=5$, reszta czarna: $|Z[n,3]|=|Z[n,5]|=4$ dla każdego $n$, pozostałe współczynniki zerowe (do błędów zaokrągleń). Wynik ostatniej linii: \kod{((8, 8), np.float64(2.220446049250313e-16))}, czyli błąd rekonstrukcji na poziomie dokładności maszynowej. Sprawdzenie Parsevala: $\sum|Z|^2 = 8\cdot 2\cdot 16 = 256 = M\sum x^2 = 8\cdot 32$.
+\end{oczekiwane}
+
+\begin{pytanie}
+Co się stanie dla \py{transforms.zak(np.arange(10), 3)}? (Odpowiedź: \kod{ValueError: the signal length must be divisible by period}, bo $10$ nie dzieli się przez $3$.)
+\end{pytanie}
+
+\subsection{Krok 7: moduł \kod{timeseries.py}, ceny i rozkład na skale}
+\begin{lstlisting}
+"""Multiscale analysis of financial time series (week 15 project)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pywt
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+
+
+def synthetic_prices(
+    n: int = 2048, rng: np.random.Generator | int | None = None
+) -> FloatArray:
+    """Generate a daily price series with a trend, cycles and noise."""
+    generator = np.random.default_rng(rng)
+    days = np.arange(n)
+    log_price = (
+        np.log(100.0)
+        + 0.3 * np.sin(2.0 * np.pi * days / 500.0)
+        + 0.05 * np.sin(2.0 * np.pi * days / 30.0)
+        + np.cumsum(0.01 * generator.standard_normal(n))
+    )
+    return np.asarray(np.exp(log_price), dtype=np.float64)
+
+
+def multiscale_components(
+    x: ArrayLike, wavelet: str = "db4", level: int = 6
+) -> list[FloatArray]:
+    """Split a series into components with one wavelet level each."""
+    signal = np.asarray(x, dtype=np.float64)
+    coefficients = pywt.wavedec(signal, wavelet, mode="periodization", level=level)
+    components = []
+    for index in range(len(coefficients)):
+        selected = [
+            band if position == index else np.zeros_like(band)
+            for position, band in enumerate(coefficients)
+        ]
+        components.append(
+            np.asarray(
+                pywt.waverec(selected, wavelet, mode="periodization"), dtype=np.float64
+            )
+        )
+    return components
+
+
+def group_scales(
+    components: list[FloatArray], groups: dict[str, list[int]]
+) -> dict[str, FloatArray]:
+    """Add components into named groups of scales."""
+    return {
+        name: np.sum([components[i] for i in indices], axis=0)
+        for name, indices in groups.items()
+    }
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item \kod{np.cumsum} zamienia niezależne dzienne przyrosty w błądzenie losowe; \kod{np.exp} na końcu daje dodatnie ceny zaczynające się w pobliżu $100$.
+  \item W \kod{multiscale\_components} pętla przechodzi po wszystkich $7$ pasmach; lista składana zostawia pasmo numer \kod{index}, a pozostałe zastępuje zerami tego samego kształtu. Każda rekonstrukcja ma długość sygnału.
+  \item Tryb \kod{"periodization"} daje dokładnie $N/2^j$ współczynników na poziomie $j$, dlatego długość szeregu musi dzielić się przez $2^{\text{level}}$ (tu $2048 = 32\cdot 64$).
+  \item \kod{group\_scales} to słownik składany: dla każdej nazwy sumuje (po osi $0$, czyli element po elemencie) listę wybranych składowych.
+\end{itemize}
+
+\subsection{Krok 8: notebook, log-cena w trzech skalach}
+\begin{lstlisting}
+prices = timeseries.synthetic_prices(2048, rng=0)
+log_price = np.log(prices)
+components = timeseries.multiscale_components(log_price, "db4", 6)
+groups = {
+    "large (> 64 days)": [0, 1],
+    "medium (8-64 days)": [2, 3, 4],
+    "small (< 8 days)": [5, 6],
+}
+scales = timeseries.group_scales(components, groups)
+days = np.arange(prices.size)
+fig, axes = plt.subplots(4, 1, figsize=(10, 11), sharex=True)
+axes[0].plot(days, log_price)
+axes[0].set_title("log price")
+for ax, (name, component) in zip(axes[1:], scales.items(), strict=True):
+    ax.plot(days, component)
+    ax.set_title(name)
+for ax in axes:
+    ax.set_xlabel("day")
+    ax.set_ylabel("log price component")
+plt.tight_layout()
+plt.show()
+np.abs(sum(scales.values()) - log_price).max()
+\end{lstlisting}
+Do omówienia: indeksy w \kod{groups} odnoszą się do listy \kod{[smooth, d6, d5, d4, d3, d2, d1]}: ,,large'' to $A_6+D_6$ (okresy powyżej $64$ dni), ,,medium'' to $D_5+D_4+D_3$ ($8$--$64$ dni), ,,small'' to $D_2+D_1$ (poniżej $8$ dni). \py{zip(axes[1:], scales.items(), strict=True)} łączy panele z parami (nazwa, składowa); \kod{strict=True} zgłosi błąd, gdyby było ich różnie dużo. Wbudowane \kod{sum} dodaje tablice z wartości słownika.
+
+\begin{oczekiwane}
+\begin{itemize}
+  \item Ceny: pierwsza około $100.13$, minimum około $46.6$, maksimum około $155.6$, ostatnia około $71.0$. Długości pasm \kod{wavedec}: $32, 32, 64, 128, 256, 512, 1024$ (dla $a_6, d_6,\dots,d_1$).
+  \item Panel ,,log price'': wolne fale o okresie około 500 dni (log-cena między ok.\ $3.84$ a $5.05$) z drobnym ,,szumem''.
+  \item ,,large'': gładka krzywa podążająca za wolnym cyklem (odchylenie standardowe około $0.30$).
+  \item ,,medium'': regularne oscylacje o okresie około 30 dni i amplitudzie około $0.05$ (to cykl miesięczny).
+  \item ,,small'': szum wokół zera (odchylenie standardowe około $0.008$).
+  \item W ,,medium'' i ,,small'' widać szpilki na samym początku i końcu (o module do ok.\ $0.17$, wyraźnie większe niż typowe wartości tych składowych): efekt brzegowy trybu \kod{periodization}, bo log-cena na końcu (ok.\ $4.26$) różni się od tej na początku (ok.\ $4.61$).
+  \item Ostatnia linia: \kod{np.float64(7.105427357601002e-15)}: składowe sumują się do szeregu z dokładnością do błędów zaokrągleń.
+\end{itemize}
+\end{oczekiwane}
+
+\begin{pytanie}
+Dlaczego średnia składowej \kod{smooth} jest równa średniej całego szeregu (około $4.37$)? (Odpowiedź: składowe szczegółów mają średnią zero, bo falka ma całkę zero, a w trybie \kod{periodization} każda funkcja bazowa szczegółów sumuje się do zera; cała średnia ,,siedzi'' w aproksymacji.)
+\end{pytanie}
+
+\begin{pytanie}
+W której składowej powinien się znaleźć cykl 30-dniowy? (Odpowiedź: $D_j$ obejmuje okresy od $2^j$ do $2^{j+1}$, więc $30\in[16,32]$ wskazuje na $D_4$; ponieważ filtry nie są idealne, część energii trafia też do $D_5$. Obie należą do grupy ,,medium''.)
+\end{pytanie}
+
+\subsection{Krok 9: korelacje w skalach, \kod{scale\_correlations}}
+\begin{lstlisting}
+def scale_correlations(
+    x: ArrayLike, y: ArrayLike, wavelet: str = "db4", level: int = 6
+) -> FloatArray:
+    """Correlate two series separately on every scale."""
+    first = multiscale_components(x, wavelet, level)
+    second = multiscale_components(y, wavelet, level)
+    return np.array(
+        [float(np.corrcoef(a, b)[0, 1]) for a, b in zip(first, second, strict=True)]
+    )
+\end{lstlisting}
+Do omówienia: \py{np.corrcoef(a, b)} zwraca macierz $2\times2$ korelacji; element \kod{[0, 1]} to korelacja $a$ z $b$ (na przekątnej są jedynki).
+
+\subsection{Krok 10: notebook, wykres korelacji}
+\begin{lstlisting}
+other = timeseries.synthetic_prices(2048, rng=1)
+returns_a = np.diff(log_price, prepend=log_price[0])
+returns_b = 0.5 * returns_a + np.diff(np.log(other), prepend=np.log(other[0]))
+correlations = timeseries.scale_correlations(returns_a, returns_b, "db4", 6)
+names = ["smooth"] + [f"d{j}" for j in range(6, 0, -1)]
+plt.figure(figsize=(8, 3.5))
+plt.bar(names, correlations)
+plt.xlabel("wavelet component (coarse to fine)")
+plt.ylabel("correlation coefficient")
+plt.ylim(-1, 1)
+plt.show()
+np.round(correlations, 3)
+\end{lstlisting}
+Do omówienia: \py{np.diff(log_price, prepend=log_price[0])} dokleja na początek pierwszą wartość, więc pierwsza stopa zwrotu to $0$, a wynik ma długość $2048$ (podzielną przez $64$). \kod{returns\_b} to połowa stóp zwrotu pierwszego szeregu plus stopy zwrotu drugiego szeregu syntetycznego (inne ziarno losowe). Uwaga: \kod{synthetic\_prices} zawsze dodaje te same cykle 500- i 30-dniowe, w tej samej fazie, więc drugi szereg ma niezależną tylko część losową. \kod{names} buduje etykiety \kod{smooth, d6, d5, ..., d1}.
+
+\begin{oczekiwane}
+Wynik: \kod{array([0.938, 0.358, 0.936, 0.933, 0.47 , 0.405, 0.453])} dla \kod{smooth, d6, d5, d4, d3, d2, d1}. Wszystkie słupki są dodatnie. Wysokie wartości (około $0.93$--$0.94$) są w skalach, gdzie oba szeregi zawierają te same cykle: \kod{smooth} (cykl 500-dniowy) oraz \kod{d5}, \kod{d4} (cykl 30-dniowy). W skalach \kod{d3}, \kod{d2}, \kod{d1} dominuje niezależny szum i korelacje są bliskie teoretycznej wartości $0.5/\sqrt{1.25}\approx0.447$. Niższe \kod{d6} ($0.358$) to losowe odchylenie: w tym paśmie są tylko $32$ współczynniki. Dla porównania korelacja całych szeregów stóp zwrotu to około $0.69$: jedna liczba ukrywa duże różnice między skalami.
+\end{oczekiwane}
+
+\begin{pytanie}
+Jak zmieniłby się wykres, gdyby drugi szereg w ogóle nie zależał od pierwszego (bez składnika \py{0.5 * returns_a})? (Odpowiedź: w skalach szumu korelacje spadłyby do okolic zera, ale w \kod{smooth}, \kod{d5}, \kod{d4} zostałyby duże, bo oba szeregi syntetyczne mają te same deterministyczne cykle.)
+\end{pytanie}
+
+\subsection{Krok 11: zadanie projektowe}
+Notebook kończy się zadaniem (bez kodu): wybrać dwa szeregi dziennych cen (np.\ dwa surowce albo surowiec i kurs walutowy, jak w rozdziale 7 notatek), przyciąć je do wspólnego okresu o długości podzielnej przez $2^{\text{level}}$ (np.\ $2048$ dni dla \kod{level=6} albo krótszy szereg z mniejszym poziomem), wczytać przez \kod{numpy.loadtxt} lub \kod{pandas.read\_csv}, zostawić ceny zamknięcia jako tablicę NumPy i powtórzyć obie analizy tymi samymi funkcjami \kod{wavelets\_lab.timeseries}. W sprawozdaniu: w których skalach szeregi są powiązane i co to znaczy ekonomicznie. Nie trzeba pisać nowych funkcji.
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice \kod{ndarray}, operacje wektorowe, FFT (\kod{np.fft}), generatory losowe (\kod{np.random}).
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy: figury \kod{Figure} i panele \kod{Axes}.
+  \item[scikit-image, moduł \kod{skimage.transform}] Przekształcenia geometryczne obrazów (obrót, skalowanie, \kod{warp}) oraz transformaty: Radona (\kod{radon}), odwrotna Radona (\kod{iradon}), Hougha (\kod{hough\_line}). Moduł kursu korzysta tylko z \kod{radon} i \kod{iradon}; transformatę Hougha piszemy sami, żeby zobaczyć głosowanie.
+  \item[PyWavelets (\kod{import pywt})] Dyskretne transformaty falkowe 1D i 2D, rodziny falek (Haar, Daubechies, symlety, \dots), tryby rozszerzania sygnału na brzegach. W tym tygodniu: \kod{wavedec}, \kod{waverec}, falka \kod{"db4"}, tryb \kod{"periodization"}.
+  \item[\kod{wavelets\_lab}] Pakiet kursu; w tym tygodniu nowe moduły \kod{transforms} i \kod{timeseries}, a także \kod{edges} (tydzień 3) i \kod{images} (tydzień 1).
+\end{description}
+
+\subsection{scikit-image: \kod{skimage.transform}}
+\funkcja{transform.radon(image, theta=None, circle=True, *, preserve\_range=False)}{skimage.transform}
+Dyskretna transformata Radona. \textbf{Parametry:} \kod{image} -- tablica 2D (obraz); \kod{theta} -- kąty rzutów \textbf{w stopniach} (tablica 1D), domyślnie \kod{np.arange(180)}; \kod{circle} -- przy \kod{True} zakłada, że obraz jest zerowy poza okręgiem wpisanym w kwadrat (promień \kod{min(shape) // 2}); jeżeli nie jest, wypisuje ostrzeżenie \kod{"Radon transform: image must be zero outside the reconstruction circle"}, a obraz prostokątny przycina do kwadratu. Przy \kod{circle=False} obraz jest dopełniany zerami do kwadratu o boku przekątnej, więc sinogram ma więcej wierszy. \kod{preserve\_range} -- przy \kod{False} obraz całkowitoliczbowy (np.\ \kod{uint8}) jest przeskalowany do $[0,1]$; obrazu \kod{float64} (jak u nas) to nie zmienia. \textbf{Wynik:} tablica o kształcie (liczba położeń detektora, \kod{len(theta)}); przy \kod{circle=True} liczba wierszy równa się bokowi obrazu, a środek detektora to wiersz \kod{shape[0] // 2}. \textbf{Jak liczy:} dla każdego kąta obraca obraz (\kod{skimage.transform.warp}, interpolacja) i sumuje kolumny. Konwencja (sprawdzona): przy $\theta=0$ wynik to sumy kolumn obrazu; punkt przesunięty o $(x,y)$ od środka ($x$ w prawo, $y$ w górę) trafia na położenie $\text{środek}+x\cos\theta+y\sin\theta$. \textbf{Pułapki:} kąty w stopniach, nie radianach; obraz poza okręgiem.
+
+\funkcja{transform.iradon(radon\_image, theta=None, output\_size=None, filter\_name="ramp", interpolation="linear", circle=True, preserve\_range=True)}{skimage.transform}
+Odwrotna transformata Radona metodą filtrowanej projekcji wstecznej. \textbf{Parametry:} \kod{radon\_image} -- sinogram (wiersze: detektor, kolumny: kąty); \kod{theta} -- kąty w stopniach, po jednym na kolumnę; domyślnie \kod{np.linspace(0, 180, n, endpoint=False)} dla $n$ kolumn (dla $n=180$ to to samo co nasze \kod{np.arange(180.0)}); liczba kątów różna od liczby kolumn daje \kod{ValueError}; \kod{output\_size} -- bok wyniku, domyślnie równy liczbie wierszy sinogramu (przy \kod{circle=True}); \kod{filter\_name} -- filtr rzutów w dziedzinie Fouriera: \kod{"ramp"} ($|\omega|$, domyślny), \kod{"shepp-logan"}, \kod{"cosine"}, \kod{"hamming"}, \kod{"hann"} (łagodniejsze, mniej szumu, mniej ostrości) albo \kod{None} (sama projekcja wsteczna, obraz rozmyty); \kod{interpolation} -- \kod{"linear"}, \kod{"nearest"} lub \kod{"cubic"}; \kod{circle} -- przy \kod{True} zeruje wynik poza okręgiem wpisanym. \textbf{Jak liczy:} dopełnia każdy rzut zerami do potęgi dwójki (co najmniej 64), mnoży jego FFT przez filtr, wraca odwrotną FFT i rozsmarowuje wynik wzdłuż prostych, sumując po kątach z wagą $\pi/(2\cdot\text{liczba kątów})$. \textbf{Wynik:} obraz kwadratowy \kod{(output\_size, output\_size)}. \textbf{Pułapki:} kąty muszą być te same co przy liczeniu sinogramu; przy małej liczbie kątów pojawiają się smugi.
+
+\subsection{PyWavelets}
+\funkcja{pywt.wavedec(data, wavelet, mode="symmetric", level=None, axis=-1)}{pywt}
+Wielopoziomowa dyskretna transformata falkowa 1D. \textbf{Parametry:} \kod{data} -- sygnał (tablica); \kod{wavelet} -- nazwa falki (napis, np.\ \kod{"db4"}) albo obiekt \kod{pywt.Wavelet}; \kod{mode} -- sposób przedłużenia sygnału poza brzegi; domyślny \kod{"symmetric"} (odbicie lustrzane) daje na każdym poziomie nieco więcej współczynników niż połowa; \kod{"periodization"} (używany w kursie) traktuje sygnał jako okresowy i daje dokładnie $\lceil N/2\rceil$ współczynników na poziom, a dla ortogonalnej falki transformata jest wtedy macierzą ortogonalną; \kod{level} -- liczba poziomów, domyślnie maksymalna sensowna (\kod{pywt.dwt\_max\_level}; dla $N=2048$ i \kod{db4} to $8$); zbyt duży \kod{level} daje ostrzeżenie \kod{UserWarning: Level value of ... is too high}; \kod{axis} -- oś, wzdłuż której liczymy. \textbf{Wynik:} lista \kod{[cA\_n, cD\_n, cD\_n-1, ..., cD\_1]}: najpierw aproksymacja z najgrubszego poziomu, potem szczegóły od najgrubszych do najdrobniejszych. Dla $N=2048$, \kod{level=6}, \kod{periodization}: długości $32, 32, 64, 128, 256, 512, 1024$ (razem $2048$).
+
+\funkcja{pywt.waverec(coeffs, wavelet, mode="symmetric", axis=-1)}{pywt}
+Odwrotność \kod{wavedec}. \textbf{Parametry:} \kod{coeffs} -- lista w tym samym formacie co wynik \kod{wavedec} (można w niej zmienić lub wyzerować pasma, ale kształty muszą się zgadzać); \kod{wavelet}, \kod{mode} -- \textbf{te same} co przy rozkładzie (inny tryb da zły wynik lub błąd kształtu). \textbf{Wynik:} sygnał; w trybie \kod{periodization} dla długości podzielnej przez $2^{\text{level}}$ ma dokładnie długość oryginału. Funkcja jest liniowa względem \kod{coeffs}, na czym opiera się \kod{multiscale\_components}.
+
+\funkcja{pywt.Wavelet("db4")}{pywt (klasa)}
+Obiekt falki; napis \kod{"db4"} przekazany do \kod{wavedec}/\kod{waverec} jest zamieniany wewnętrznie na taki obiekt. Przydatne atrybuty (sprawdzone dla \kod{db4}): \kod{name} = \kod{"db4"}, \kod{family\_name} = \kod{"Daubechies"}, \kod{short\_family\_name} = \kod{"db"}, \kod{dec\_len} = $8$ (długość filtrów), \kod{vanishing\_moments\_psi} = $4$ (liczba zerowych momentów falki: wielomiany stopnia $\le3$ dają zerowe szczegóły), \kod{orthogonal} = \kod{True}, \kod{dec\_lo}, \kod{dec\_hi}, \kod{rec\_lo}, \kod{rec\_hi} (współczynniki filtrów rozkładu i rekonstrukcji, listy liczb), \kod{filter\_bank} (krotka tych czterech list). Według uwagi w \kod{docs/schedule.md} \kod{db4} odpowiada filtrowi \kod{daubcqf(8)} z Rice Wavelet Toolbox.
+
+\funkcja{mode="periodization"}{pywt.Modes}
+Jeden z trybów brzegowych (\kod{pywt.Modes.modes}: \kod{zero}, \kod{constant}, \kod{symmetric}, \kod{periodic}, \kod{smooth}, \kod{periodization}, \kod{reflect}, \kod{antisymmetric}, \kod{antireflect}). \kod{periodization} nie dokłada współczynników: sygnał długości $N$ daje $N/2$ aproksymacji i $N/2$ szczegółów. Cena: jeśli koniec sygnału nie pasuje do początku, na brzegach powstają sztuczne szczegóły (szpilki widoczne w notebooku).
+
+\subsection{NumPy: tablice, siatki, indeksy}
+\funkcja{np.mgrid[:n, :n]}{NumPy (obiekt indeksowany wycinkami)}
+Zwraca tablicę o kształcie $(2,n,n)$: \kod{[0]} to numery wierszy (stałe w wierszu), \kod{[1]} numery kolumn. Odjęcie liczby i rozpakowanie (\kod{rows, cols = ...}) daje dwie siatki współrzędnych. Uwaga: używa się nawiasów kwadratowych, nie okrągłych.
+
+\funkcja{a.astype(float)}{metoda ndarray}
+Kopia tablicy w innym typie; tablica logiczna staje się tablicą $0.0/1.0$.
+
+\funkcja{a[50:60, 55:75] = 0.5}{przypisanie do wycinka}
+Zmienia wartości w prostokącie wierszy $50$--$59$ i kolumn $55$--$74$ (koniec wycinka nie jest wliczany).
+
+\funkcja{np.arange(start, stop, step, dtype=None)}{NumPy}
+Liczby od \kod{start} (domyślnie $0$) do \kod{stop} bez \kod{stop}. \kod{np.arange(180.0)} to $0.0,\dots,179.0$; \kod{np.arange(-D, D + 1, dtype=np.float64)} to $-D,\dots,D$.
+
+\funkcja{np.linspace(start, stop, num, endpoint=True)}{NumPy}
+\kod{num} równo rozłożonych liczb; przy \kod{endpoint=False} bez \kod{stop}: \kod{np.linspace(-90, 90, 180, endpoint=False)} daje $-90,-89,\dots,89$.
+
+\funkcja{np.deg2rad(x), np.cos, np.sin, np.pi}{NumPy}
+Stopnie na radiany ($x\pi/180$), funkcje trygonometryczne (argument w radianach), stała $\pi$.
+
+\funkcja{np.hypot(a, b), np.ceil(x)}{NumPy}
+\kod{np.hypot} to $\sqrt{a^2+b^2}$ liczone bez przepełnienia; \kod{np.ceil} zaokrągla w górę (wynik typu \kod{float}, stąd \kod{int(...)}).
+
+\funkcja{np.zeros(shape, dtype=int), np.zeros\_like(a)}{NumPy}
+Tablica zer o danym kształcie i typie; \kod{zeros\_like} bierze kształt i typ z \kod{a}.
+
+\funkcja{np.nonzero(a)}{NumPy}
+Dla tablicy 2D zwraca krotkę dwóch tablic: numery wierszy i kolumn elementów niezerowych (\kod{True}).
+
+\funkcja{np.outer(u, v)}{NumPy}
+Iloczyn zewnętrzny: macierz $u_i v_j$ o kształcie \kod{(len(u), len(v))}.
+
+\funkcja{np.rint(x)}{NumPy}
+Zaokrąglenie do najbliższej liczby całkowitej (wynik \kod{float}; połówki do parzystej).
+
+\funkcja{np.add.at(a, indices, values)}{NumPy (metoda ufunc)}
+Dodaje \kod{values} do \kod{a[indices]} \textbf{bez buforowania}: powtórzony indeks dostaje wkład tyle razy, ile razy występuje. Przykład (sprawdzony): dla \kod{a = np.zeros(3, int)} wywołanie \kod{np.add.at(a, [0, 0, 1], 1)} daje \kod{[2, 1, 0]}, a \kod{a[[0, 0, 1]] += 1} daje \kod{[1, 1, 0]}. Działa w miejscu, także na widoku \kod{accumulator[:, index]}.
+
+\funkcja{np.argsort(a, axis=None)}{NumPy}
+Indeksy, które sortują tablicę rosnąco; \kod{axis=None} najpierw spłaszcza tablicę (indeksy płaskie). Przy remisach kolejność zależy od algorytmu sortowania.
+
+\funkcja{np.unravel\_index(indices, shape)}{NumPy}
+Zamienia indeksy płaskie na krotkę indeksów wielowymiarowych dla danego kształtu.
+
+\funkcja{a.reshape(-1, period), a.T, a.reshape(-1)}{metody ndarray}
+\kod{reshape} zmienia kształt bez kopiowania danych (kolejność wierszowa); $-1$ oznacza ,,oblicz ten wymiar sam''. \kod{.T} to transpozycja, \kod{reshape(-1)} spłaszcza do 1D.
+
+\funkcja{a.size, a.shape}{atrybuty ndarray}
+Liczba elementów i krotka wymiarów.
+
+\funkcja{np.asarray(a, dtype=np.complex128)}{NumPy}
+Zamiana na tablicę liczb zespolonych (część urojona zero dla danych rzeczywistych).
+
+\funkcja{np.abs(z)}{NumPy}
+Dla liczb zespolonych: moduł $|z|=\sqrt{(\operatorname{Re}z)^2+(\operatorname{Im}z)^2}$. Wynik rzeczywisty.
+
+\subsection{NumPy: FFT}
+\funkcja{np.fft.fft(a, axis=-1)}{numpy.fft}
+Dyskretna transformata Fouriera $\hat a[k]=\sum_{l=0}^{M-1}a[l]e^{-2\pi i kl/M}$ wzdłuż wskazanej osi (bez normalizacji). \kod{axis=1} -- osobno w każdym wierszu. Wynik zespolony.
+
+\funkcja{np.fft.ifft(a, axis=-1)}{numpy.fft}
+Odwrotna DFT $a[l]=\frac1M\sum_k \hat a[k]e^{2\pi i kl/M}$ (czynnik $1/M$ jest tutaj). Wynik zespolony nawet dla sygnału rzeczywistego; część urojona jest rzędu $10^{-16}$.
+
+\subsection{NumPy: szeregi czasowe i statystyka}
+\funkcja{np.random.default\_rng(seed)}{numpy.random}
+Tworzy generator liczb losowych (\kod{Generator}). Argument: liczba całkowita (ziarno, powtarzalne wyniki), istniejący \kod{Generator} (zwracany bez zmian) albo \kod{None} (losowe ziarno). \kod{rng=0} i \kod{rng=1} w notebooku dają dwa różne, ale powtarzalne szeregi.
+
+\funkcja{generator.standard\_normal(n)}{numpy.random.Generator}
+$n$ niezależnych liczb z rozkładu $N(0,1)$.
+
+\funkcja{np.cumsum(a)}{NumPy}
+Sumy częściowe $a_0, a_0+a_1, \dots$; zamienia przyrosty w błądzenie losowe.
+
+\funkcja{np.log(a), np.exp(a)}{NumPy}
+Logarytm naturalny i funkcja wykładnicza element po elemencie.
+
+\funkcja{np.diff(a, prepend=a0)}{NumPy}
+Różnice kolejnych elementów $a_{i}-a_{i-1}$. Bez \kod{prepend} wynik jest o $1$ krótszy; z \kod{prepend=a[0]} na początku dochodzi $a_0$, więc pierwsza różnica wynosi $0$, a długość się zgadza.
+
+\funkcja{np.sum(list\_of\_arrays, axis=0)}{NumPy}
+Suma listy tablic jednakowej długości element po elemencie.
+
+\funkcja{np.corrcoef(a, b)}{NumPy}
+Macierz $2\times2$ współczynników korelacji Pearsona; \kod{[0, 1]} to $\operatorname{corr}(a,b)$. Dla stałego ciągu (zerowa wariancja) daje \kod{nan} z ostrzeżeniem.
+
+\funkcja{np.round(a, 3), np.array(list)}{NumPy}
+Zaokrąglenie do 3 miejsc po przecinku (do wyświetlenia); budowa tablicy z listy liczb.
+
+\subsection{Matplotlib}
+\funkcja{plt.subplots(nrows, ncols, figsize=None, sharex=False)}{matplotlib.pyplot}
+Figura z siatką paneli; zwraca \kod{(fig, axes)}. \kod{sharex=True} -- wspólna oś pozioma (opisy liczb tylko na dolnym panelu, przybliżanie jednego panelu przybliża wszystkie). \kod{axes[1:]} -- panele od drugiego.
+
+\funkcja{ax.imshow(X, aspect="auto", extent=(left, right, bottom, top))}{matplotlib.axes.Axes}
+Obraz tablicy. \kod{extent} nadaje współrzędne brzegom obrazu (zamiast numerów pikseli); \kod{bottom} większe od \kod{top} oznacza, że wartości rosną w dół. \kod{aspect="auto"} -- piksele nie muszą być kwadratowe, obraz wypełnia panel. Bez \kod{cmap} używana jest mapa \kod{viridis}.
+
+\funkcja{ax.plot(x, y), ax.set\_title, ax.set\_xlabel, ax.set\_ylabel}{matplotlib.axes.Axes}
+Wykres łamanej na panelu i jego opisy.
+
+\funkcja{plt.figure(figsize), plt.bar(labels, heights), plt.ylim(-1, 1)}{matplotlib.pyplot}
+Nowa figura; wykres słupkowy (etykiety na osi poziomej, wysokości słupków); ustalenie zakresu osi pionowej, tu na cały przedział możliwych korelacji, żeby porównywać wykresy dla różnych danych.
+
+\funkcja{plt.xlabel, plt.ylabel, plt.tight\_layout(), plt.show()}{matplotlib.pyplot}
+Podpisy osi bieżącego panelu, poprawa odstępów, wyświetlenie figury.
+
+\subsection{Elementy języka Python}
+\funkcja{x if warunek else y}{wyrażenie warunkowe}
+Wartość \kod{x}, gdy warunek prawdziwy, inaczej \kod{y}.
+
+\funkcja{[f(e) for e in lista], \{k: v for k, v in d.items()\}}{lista i słownik składany}
+Budowa listy (słownika) w jednej linii; użyte w \kod{multiscale\_components}, \kod{group\_scales}, \kod{strongest\_lines}, \kod{scale\_correlations} i przy tworzeniu \kod{names}.
+
+\funkcja{dict, d.items(), d.values()}{typ wbudowany}
+Słownik nazwa $\to$ wartość; \kod{items()} daje pary, \kod{values()} same wartości. Kolejność kluczy to kolejność wstawiania.
+
+\funkcja{zip(a, b, strict=True), enumerate(a), range(6, 0, -1)}{wbudowane}
+\kod{zip} łączy elementy parami (\kod{strict=True}: błąd przy różnych długościach, Python $\ge$ 3.10); \kod{enumerate} daje pary (indeks, element); \kod{range(6, 0, -1)} to $6,5,\dots,1$.
+
+\funkcja{sum(iterable)}{wbudowana}
+Sumuje elementy zaczynając od $0$; dla tablic NumPy daje tablicę (dodawanie element po elemencie).
+
+\funkcja{float(x), int(x)}{wbudowane}
+Zamiana skalara NumPy na zwykłą liczbę Pythona (czytelny wydruk) i obcięcie do liczby całkowitej.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.transforms}}
+\funkcja{radon(image, angles=None) -> FloatArray}{wavelets\_lab.transforms}
+Sinogram obrazu; \kod{angles} w stopniach, domyślnie $0,\dots,179$. Wynik: wiersze = położenie na detektorze, kolumny = kąty. Dla fantomu $128\times128$: kształt \kod{(128, 180)}.
+
+\funkcja{inverse\_radon(sinogram, angles=None) -> FloatArray}{wavelets\_lab.transforms}
+Filtrowana projekcja wsteczna (filtr rampowy). Domyślne kąty $0,1,\dots$ (po jednym na kolumnę) -- poprawne tylko dla kroku $1^\circ$.
+
+\funkcja{hough\_lines(edges, n\_angles=180) -> (accumulator, angles, rhos)}{wavelets\_lab.transforms}
+Akumulator Hougha mapy krawędzi: liczby głosów (\kod{int}) o kształcie \kod{(len(rhos), n\_angles)}, kąty w radianach z $[-\pi/2,\pi/2)$, odległości $\rho=-D,\dots,D$ w pikselach. Konwencja: $x$ = kolumna, $y$ = wiersz, początek w lewym górnym rogu.
+
+\funkcja{strongest\_lines(accumulator, angles, rhos, count=1) -> list[tuple[float, float]]}{wavelets\_lab.transforms}
+Lista \kod{count} par \kod{(theta, rho)} (radiany, piksele) o największej liczbie głosów, od najsilniejszej. Nie łączy sąsiednich maksimów: jedna gruba linia może dać kilka prawie identycznych par.
+
+\funkcja{zak(x, period) -> ComplexArray}{wavelets\_lab.transforms}
+Dyskretna transformata Zaka; wynik $(L, M)$ z $L$ = \kod{period}, $M=N/L$. \kod{ValueError}, gdy $N$ nie dzieli się przez $L$.
+
+\funkcja{inverse\_zak(coefficients) -> ComplexArray}{wavelets\_lab.transforms}
+Odwrotność \kod{zak}: sygnał zespolony długości $LM$ (dla rzeczywistego sygnału bierzemy \kod{.real}).
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.timeseries}}
+\funkcja{synthetic\_prices(n=2048, rng=None) -> FloatArray}{wavelets\_lab.timeseries}
+Syntetyczne ceny dzienne: $\exp$(log 100 + cykl 500-dniowy o amplitudzie 0.3 + cykl 30-dniowy o amplitudzie 0.05 + błądzenie losowe z krokiem $0.01\,N(0,1)$). \kod{rng} -- ziarno lub generator. Cykle deterministyczne są takie same dla każdego ziarna.
+
+\funkcja{multiscale\_components(x, wavelet="db4", level=6) -> list[FloatArray]}{wavelets\_lab.timeseries}
+Lista \kod{level + 1} składowych długości \kod{len(x)}: \kod{[smooth, detail\_level, ..., detail\_1]}, każda zrekonstruowana z jednego pasma DWT (\kod{periodization}). Suma składowych = szereg (błąd około $10^{-14}$). Długość \kod{x} powinna dzielić się przez $2^{\text{level}}$.
+
+\funkcja{group\_scales(components, groups) -> dict[str, FloatArray]}{wavelets\_lab.timeseries}
+Sumuje składowe o indeksach podanych w słowniku \kod{groups} (nazwa $\to$ lista indeksów). Nie sprawdza, czy grupy są rozłączne i pokrywają wszystkie składowe; to obowiązek użytkownika, jeśli suma grup ma dać szereg.
+
+\funkcja{scale\_correlations(x, y, wavelet="db4", level=6) -> FloatArray}{wavelets\_lab.timeseries}
+Tablica \kod{level + 1} korelacji Pearsona odpowiadających sobie składowych dwóch szeregów, w kolejności \kod{multiscale\_components}.
+
+\subsection{Funkcje z wcześniejszych tygodni}
+\funkcja{edges.canny(image, low=20.0, high=50.0, smoothing=5) -> BoolArray}{wavelets\_lab.edges (opisane w tygodniu 3)}
+Detektor krawędzi Canny'ego: \kod{filters.gaussian\_filter} (maska $5\times5$), \kod{gradient} (maski Sobela), \kod{gradient\_magnitude}, \kod{quantize\_direction}, \kod{non\_maximum\_suppression}, \kod{hysteresis\_threshold}. Wynik: logiczna mapa krawędzi o kształcie obrazu; tu dane wejściowe dla \kod{hough\_lines}.
+
+\funkcja{images.load\_test\_image(name="camera") -> FloatArray}{wavelets\_lab.images (opisane w tygodniu 1)}
+Obraz testowy z \kod{skimage.data} jako \kod{float64} na $[0,255]$; tu \kod{"checkerboard"} ($200\times200$).
+
+\funkcja{images.show\_image(image, title=None, ax=None, scaled=False, xlabel="column [pixel]", ylabel="row [pixel]") -> Axes}{wavelets\_lab.images (opisane w tygodniu 1)}
+Wyświetlanie w szarościach z podpisanymi osiami. W tym tygodniu zawsze \kod{scaled=True} (gęstości, sumy, moduły) i własne \kod{xlabel}/\kod{ylabel} dla sinogramu i transformaty Zaka. Wewnętrznie używa \kod{to\_float}/\kod{to\_uint8} (tydzień 1).
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Kąty w radianach przekazane do \kod{radon}/\kod{iradon} (oczekują stopni) albo stopnie użyte w \kod{np.cos} (oczekuje radianów).
+  \item Wywołanie \kod{inverse\_radon} bez kątów dla sinogramu policzonego z innym krokiem niż $1^\circ$.
+  \item Fantom niezerowy poza okręgiem wpisanym (np.\ za duża elipsa): ostrzeżenie scikit-image i błędna rekonstrukcja w rogach.
+  \item W \kod{hough\_lines}: \py{accumulator[idx, j] += 1} zamiast \kod{np.add.at} -- akumulator ma najwyżej jeden głos na komórkę dla danego kąta.
+  \item Zapomniane przesunięcie \kod{+ diagonal}: ujemne $\rho$ indeksują tablicę od końca i głosy trafiają w złe miejsca bez żadnego błędu.
+  \item Zamiana $x$ i $y$: \kod{np.nonzero} zwraca najpierw wiersze ($y$), potem kolumny ($x$).
+  \item \kod{extent} z \kod{rhos[0]} na dole: oś $\rho$ odwrócona względem akumulatora.
+  \item W \kod{zak}: brak \kod{.T} po \kod{reshape} (FFT liczona po złym kierunku) albo \kod{axis=0} zamiast \kod{axis=1}.
+  \item Porównywanie \kod{inverse\_zak(z)} z \kod{x} bez modułu lub \kod{.real}: wynik jest zespolony.
+  \item Długość szeregu niepodzielna przez $2^{\text{level}}$ w projekcie (np.\ 2000 dni przy \kod{level=6}): składowe przestają się dokładnie sumować do szeregu, a pasma nie mają długości $N/2^j$.
+  \item Inny tryb w \kod{waverec} niż w \kod{wavedec} (np.\ domyślny \kod{"symmetric"}).
+  \item Pomylenie kolejności składowych: indeks $0$ to \kod{smooth}, indeks $1$ to $d_6$ (najgrubsze szczegóły), ostatni to $d_1$.
+  \item Korelowanie cen zamiast stóp zwrotu: ceny o wspólnym trendzie dają wysoką korelację nawet bez związku.
+  \item \kod{np.diff} bez \kod{prepend}: szereg o długości 2047, niepodzielnej przez 64.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Ile wynosi suma każdej kolumny sinogramu fantomu i dlaczego? (Odp.: sumie pikseli fantomu, $3031$; każdy piksel leży na dokładnie jednej prostej z rodziny równoległych.)
+  \item Jaką krzywą w sinogramie rysuje pojedynczy punkt odległy o $20$ pikseli od środka? (Odp.: sinusoidę $t=x_0\cos\theta+y_0\sin\theta$ o amplitudzie $20$.)
+  \item Policz sinogram fantomu tylko dla 18 kątów (\py{np.arange(0, 180, 10)}) i zrekonstruuj go, przekazując te same kąty. Co widać? (Odp.: wyraźne smugi promieniste, bo kątów jest za mało; średni błąd kwadratowy rośnie z ok.\ $0.033$ do ok.\ $0.12$.)
+  \item Jakie $(\theta,\rho)$ ma w akumulatorze prosta pozioma w wierszu $100$ szachownicy? (Odp.: $\theta=-\pi/2$, $\rho=-100$.)
+  \item Ile kolumn i wierszy ma akumulator dla obrazu $100\times300$ i \kod{n\_angles=90}? (Odp.: $D=\lceil\sqrt{100^2+300^2}\rceil=317$, więc $635$ wierszy i $90$ kolumn.)
+  \item Policz \py{transforms.zak(x, period=4)} dla kosinusa z notebooka. Jaki kształt i w których kolumnach będzie energia? (Odp.: $(4,16)$; $x[n+4l]$ ma częstotliwość $3$ na $16$ próbkach, więc $k=3$ i $k=13$, moduł $8$.)
+  \item Sprawdź, że energie składowych \kod{components} sumują się do energii \kod{log\_price}. Dlaczego tak jest? (Odp.: \kod{db4} jest ortogonalna, a w trybie \kod{periodization} DWT jest przekształceniem ortogonalnym, więc składowe są wzajemnie ortogonalne.)
+  \item Zmień grupy na \kod{\{"large": [0], "rest": [1, 2, 3, 4, 5, 6]\}}. Czy suma grup nadal równa się szeregowi? (Odp.: tak, bo grupy są rozłączne i obejmują wszystkie składowe.)
+  \item Zadanie projektowe: dla dwóch rzeczywistych szeregów cen powtórz obie analizy i opisz, w których skalach szeregi są powiązane.
+\end{enumerate}
+
+\end{document}

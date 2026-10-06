@@ -1,0 +1,453 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{12}{Dwuwymiarowa dyskretna transformata falkowa obrazów}{wavelets\_lab.dwt}{notebooks/12\_dwt\_images.ipynb}
+
+\begin{document}
+\naglowek
+\sloppy
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item rozumie, jak z jednowymiarowego kroku algorytmu Mallata (tydzień 10) powstaje transformata dwuwymiarowa: filtrowanie kolumn i wierszy, cztery podpasma $cA$, $cH$, $cV$, $cD$;
+  \item wie, którym krawędziom obrazu odpowiadają szczegóły poziome, pionowe i ukośne, i potrafi to rozpoznać na obrazie \kod{camera};
+  \item zna format współczynników PyWavelets \kod{[cA\_J, (cH\_J, cV\_J, cD\_J), ..., (cH\_1, cV\_1, cD\_1)]} i umie się po nim poruszać (indeksowanie listy, rozpakowanie krotki);
+  \item używa funkcji \kod{pywt.wavedec2}, \kod{pywt.waverec2} i \kod{pywt.coeffs\_to\_array} i rozumie znaczenie parametru \kod{mode="periodization"};
+  \item sprawdza numerycznie doskonałą rekonstrukcję i zachowanie energii (ortogonalność);
+  \item porównuje filtry db1, db3, db5 i liczbę poziomów rozkładu;
+  \item rozumie rzadkość reprezentacji falkowej: niewiele dużych współczynników niesie prawie całą energię obrazu, co jest podstawą kompresji z tygodnia 13;
+  \item dopisuje do modułu \kod{wavelets\_lab.dwt} funkcje \kod{decompose\_image}, \kod{reconstruct\_image} i \kod{coefficient\_image}.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--10 min & Przypomnienie tygodnia 10: krok analizy, filtry $h$ i $g$, ortogonalność, format listy z \kod{pywt.wavedec}. \\
+10--30 min & Teoria: transformata 2D jako $W X W^T$, cztery podpasma, poziomy, liczba współczynników, okresowość. \\
+30--45 min & Live coding w module: \kod{decompose\_image}, \kod{reconstruct\_image}, \kod{coefficient\_image}. \\
+45--55 min & Notebook: jeden poziom db3, cztery podpasma obrazu \kod{camera}. \\
+55--65 min & Notebook: 1, 2 i 3 poziomy w jednym obrazie (\kod{coeffs\_to\_array}). \\
+65--72 min & Notebook: doskonała rekonstrukcja dla db5 i 4 poziomów. \\
+72--84 min & Notebook: rzadkość (posortowane współczynniki) i udział energii w $cA\_3$ dla db1, db3, db5. \\
+84--90 min & Podsumowanie, zapowiedź kompresji, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Przypomnienie: jeden krok algorytmu Mallata w 1D}
+W tygodniu 10 sygnał $x=(x_0,\dots,x_{N-1})$ o parzystej długości $N$, traktowany jako okresowy, rozkładaliśmy filtrem dolnoprzepustowym $h=(h_0,\dots,h_{L-1})$ i górnoprzepustowym $g$ (dla falki Daubechies \kod{dbN} długość filtra to $L=2N$):
+\[
+  a_k = \sum_{m=0}^{L-1} h_m\, x_{(2k+L/2-m) \bmod N},\qquad
+  d_k = \sum_{m=0}^{L-1} g_m\, x_{(2k+L/2-m) \bmod N},\qquad k=0,\dots,\tfrac N2-1 .
+\]
+To przekształcenie liniowe, więc można je zapisać macierzami: $a = Hx$, $d = Gx$, gdzie $H$ i $G$ mają wymiar $\frac N2\times N$. Macierz
+\[
+  W=\begin{pmatrix} H\\ G\end{pmatrix}\in\mathbb R^{N\times N}
+\]
+jest \textbf{ortogonalna}: $W W^T = I$. Stąd $\|a\|^2+\|d\|^2=\|x\|^2$ (zachowanie energii) i $x = W^T\binom{a}{d} = H^T a + G^T d$ (synteza to transpozycja analizy). Ponieważ $\sum_m h_m=\sqrt2$, współczynnik $a_k$ to w przybliżeniu $\sqrt2$ razy lokalna średnia sygnału.
+
+\subsection{Transformata dwuwymiarowa: najpierw kolumny, potem wiersze}
+Obraz w szarościach to macierz $X$ o wymiarach $N\times N$ (wiersz $m$, kolumna $n$). Transformata 2D jest \emph{rozdzielna}: krok 1D stosujemy osobno w każdym kierunku. Zastosowanie $H$ do wszystkich kolumn to iloczyn $HX$, a do wszystkich wierszy to iloczyn $XH^T$. Dostajemy cztery macierze $\frac N2\times\frac N2$:
+\[
+  cA = H X H^T,\qquad cH = G X H^T,\qquad cV = H X G^T,\qquad cD = G X G^T .
+\]
+\begin{itemize}
+  \item $cA$ (\emph{approximation}): dolnoprzepustowo w obu kierunkach, czyli uśrednianie bloków około $2\times 2$. To pomniejszona kopia obrazu, pomnożona przez $(\sqrt2)^2=2$. Dlatego wartości $cA\_1$ wychodzą poza $[0,255]$ (dla \kod{camera} i db3 od około $-25$ do około $548$) i trzeba je wyświetlać ze skalą dopasowaną.
+  \item $cH$ (\emph{horizontal details}): górnoprzepustowo wzdłuż kolumn (z góry na dół), dolnoprzepustowo wzdłuż wierszy. Reaguje na zmiany jasności \emph{z góry na dół}, czyli na \textbf{krawędzie poziome} (linia horyzontu, poziome elementy kamery).
+  \item $cV$ (\emph{vertical details}): na odwrót, reaguje na zmiany \emph{od lewej do prawej}, czyli na \textbf{krawędzie pionowe} (nogi statywu, budynki w tle).
+  \item $cD$ (\emph{diagonal details}): górnoprzepustowo w obu kierunkach; reaguje na struktury ukośne i drobną teksturę (trawa).
+\end{itemize}
+Studenci mogą sami sprawdzić, że te wzory dają dokładnie wynik \kod{pywt.wavedec2(..., mode="periodization", level=1)}: wystarczy zbudować macierze $H$ i $G$ z funkcji \kod{analysis\_step} z tygodnia 10, podając jej kolejne wektory bazy kanonicznej (wynik sprawdzony przy przygotowaniu zajęć).
+
+\subsection{Ortogonalność w 2D i doskonała rekonstrukcja}
+Złóżmy cztery podpasma w jedną macierz:
+\[
+  Y = W X W^T = \begin{pmatrix} cA & cV\\ cH & cD\end{pmatrix}.
+\]
+Ponieważ $W$ jest ortogonalna, $X = W^T Y W$ (rekonstrukcja) oraz
+\[
+  \sum_{m,n} X_{mn}^2 = \|X\|_F^2 = \|Y\|_F^2 = \|cA\|_F^2 + \|cH\|_F^2+\|cV\|_F^2+\|cD\|_F^2 ,
+\]
+gdzie $\|\cdot\|_F$ to norma Frobeniusa (pierwiastek z sumy kwadratów elementów). Energia obrazu jest więc równa energii współczynników; to pozwala w notebooku dzielić energię $cA\_3$ przez \kod{np.sum(camera**2)}. Rekonstrukcja w arytmetyce zmiennoprzecinkowej nie jest idealna, ale błąd jest rzędu $10^{-13}$--$10^{-12}$.
+
+Uwaga o rozmieszczeniu: w PyWavelets (i w funkcji \kod{pywt.coeffs\_to\_array}) $cH$ trafia do lewej \emph{dolnej} ćwiartki, a $cV$ do prawej \emph{górnej}, tak jak w macierzy $Y$ powyżej.
+
+\subsection{Wiele poziomów}
+Kolejny poziom rozkłada tylko $cA$: $cA\_1\mapsto cA\_2, cH\_2, cV\_2, cD\_2$ i tak dalej. Po $J$ poziomach obraz $N\times N$ daje:
+\begin{itemize}
+  \item $cA\_J$ o wymiarze $\frac{N}{2^J}\times\frac{N}{2^J}$ (dla $N=512$, $J=3$: $64\times64$, czyli $1/64$ wszystkich współczynników);
+  \item dla każdego $j=1,\dots,J$ trzy podpasma szczegółów $\frac{N}{2^j}\times\frac{N}{2^j}$.
+\end{itemize}
+Łączna liczba współczynników to $\frac{N^2}{4^J}+3\sum_{j=1}^J\frac{N^2}{4^j}=N^2$: dokładnie tyle, ile pikseli. Warunek: boki obrazu muszą być podzielne przez $2^J$. Na każdym poziomie $cA$ rośnie dwukrotnie względem lokalnej średniej, więc średnia $cA\_J$ to $2^J$ razy średnia jasność obrazu (dla \kod{camera} i $J=3$ dokładnie $8$ razy).
+
+\subsection{Brzeg obrazu: tryb \kod{periodization}}
+Filtr o długości $L$ potrzebuje próbek spoza obrazu. Tryb \kod{mode="periodization"} traktuje obraz jak torus: za ostatnim wierszem jest pierwszy wiersz, za ostatnią kolumną pierwsza kolumna. Tylko w tym trybie liczba współczynników jest równa liczbie pikseli, a transformata jest ortogonalna. Ceną jest sztuczna ,,krawędź'' na brzegu: górny wiersz \kod{camera} (niebo, średnio około 194) sąsiaduje wtedy z dolnym (płaszcz i trawa, średnio około 121). Widać to w notebooku jako jasną linię w ostatnim wierszu $cH\_1$ i w ostatniej kolumnie $cV\_1$. Domyślny tryb PyWavelets (\kod{"symmetric"}) daje więcej współczynników niż pikseli (dla obrazu $512\times512$, db3 i 3 poziomów: $269\,671$ zamiast $262\,144$).
+
+\subsection{Momenty zanikające i rzadkość}
+Falka \kod{dbN} ma $N$ momentów zanikających: filtr $g$ daje zero na każdym wielomianie stopnia mniejszego niż $N$. Jeżeli więc obraz jest lokalnie gładki (prawie wielomian niskiego stopnia), szczegóły są tam prawie zerowe; duże szczegóły powstają tylko na krawędziach i w teksturze. Dla \kod{camera} (db3, 3 poziomy, $262\,144$ współczynników) przy przygotowaniu zajęć wyszło:
+\begin{itemize}
+  \item około $81\%$ współczynników ma moduł mniejszy niż $10$, a około $44\%$ mniejszy niż $1$;
+  \item $1\%$ największych współczynników niesie około $93\%$ energii, $2\%$ największych około $99{,}4\%$;
+  \item w $cA\_3$ ($1/64\approx1{,}6\%$ współczynników) jest $98{,}30\%$ energii dla db1, $98{,}55\%$ dla db3 i $98{,}56\%$ dla db5.
+\end{itemize}
+Dłuższe filtry (więcej momentów zanikających) lepiej opisują gładkie fragmenty, więc do aproksymacji trafia nieco więcej energii; różnica między db3 a db5 jest już bardzo mała.
+
+\begin{zycie}[: miniatura zdjęcia w galerii]
+Aproksymacja $cA\_3$ obrazu \kod{camera} to obrazek $64\times64$, który wygląda jak miniatura zdjęcia w galerii telefonu, a zawiera około $98{,}5\%$ energii całego obrazu. Panele notebooka z 1, 2 i 3 poziomami pokazują właśnie, że lewy górny róg to coraz mniejsza, ale wciąż rozpoznawalna miniatura. Standard JPEG~2000 zapisuje obraz w takim samym układzie podpasm, dlatego przeglądarka może najpierw pokazać miniaturę z $cA\_J$, a potem dokładać kolejne poziomy szczegółów.
+\end{zycie}
+
+\begin{zycie}[: statyw i horyzont]
+Na zdjęciu \kod{camera} nogi statywu są prawie pionowe, a linia budynków na horyzoncie jest pozioma. W notebooku nogi statywu świecą w $cV\_1$, a horyzont i poziome krawędzie kamery w $cH\_1$. To ten sam pomysł co w poziomicy z dwiema libelkami: każda reaguje tylko na nachylenie w jednym kierunku.
+\end{zycie}
+
+\begin{zycie}[: dlaczego to się da skompresować]
+Wykres posortowanych wartości z sekcji ,,Sparsity'' wyjaśnia, dlaczego zdjęcie można mocno skompresować: piksele są prawie wszystkie ,,ważne'' (krzywa pikseli opada powoli), a współczynniki falkowe spadają o kilka rzędów wielkości. Telefon, który zapisuje zdjęcie w formacie falkowym, przechowuje tylko te nieliczne duże współczynniki; zrobimy to dokładnie w tygodniu 13.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 0: przypomnienie modułu \kod{dwt.py} z tygodnia 10}
+Moduł \kod{src/wavelets\_lab/dwt.py} istnieje od tygodnia 10. Jego nagłówek:
+\begin{lstlisting}
+"""Mallat algorithm in 1D and the 2D discrete wavelet transform (weeks 10, 12).
+
+Signals are treated as periodic, which makes the transform orthogonal and
+matches ``mode="periodization"`` of PyWavelets.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pywt
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+\end{lstlisting}
+W module są już funkcje jednowymiarowe (napisane w tygodniu 10): \kod{\_decomposition\_filters} (filtry \kod{dec\_lo}, \kod{dec\_hi} z \kod{pywt.Wavelet}), \kod{\_analysis\_indices} (macierz indeksów $(2k+L/2-m)\bmod N$), \kod{analysis\_step}, \kod{synthesis\_step}, \kod{decompose} i \kod{reconstruct}. Notebook z tego tygodnia ich nie wywołuje; dziś dopisujemy funkcje dwuwymiarowe, które korzystają z gotowej implementacji PyWavelets. Wersja 1D pozwala jednak zrozumieć, co robi biblioteka (zob. pytanie w kroku 4).
+
+\begin{pytanie}
+Dlaczego w 2D nie piszemy od nowa pętli z filtrami, tylko używamy \kod{pywt.wavedec2}? (Odpowiedź: transformata 2D to ten sam krok 1D zastosowany do kolumn i wierszy, więc nie ma w niej nic nowego matematycznie; w tygodniu 10 sprawdziliśmy już, że nasza wersja 1D zgadza się z PyWavelets w trybie \kod{periodization}, a implementacja biblioteczna jest szybka i obsługuje wiele poziomów.)
+\end{pytanie}
+
+\subsection{Krok 1: rozkład i rekonstrukcja obrazu w module}
+Studenci dopisują na końcu \kod{dwt.py}:
+\begin{lstlisting}
+def decompose_image(
+    image: ArrayLike, wavelet: str = "db2", level: int = 3
+) -> list[FloatArray | tuple[FloatArray, FloatArray, FloatArray]]:
+    """Compute the 2D DWT of an image with :func:`pywt.wavedec2`."""
+    coefficients = pywt.wavedec2(
+        np.asarray(image, dtype=np.float64), wavelet, mode="periodization", level=level
+    )
+    return list(coefficients)
+
+
+def reconstruct_image(
+    coefficients: list[FloatArray | tuple[FloatArray, FloatArray, FloatArray]],
+    wavelet: str = "db2",
+) -> FloatArray:
+    """Invert :func:`decompose_image`."""
+    return np.asarray(
+        pywt.waverec2(coefficients, wavelet, mode="periodization"), dtype=np.float64
+    )
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item Adnotacja wyniku \kod{list[FloatArray | tuple[...]]} opisuje format: pierwszy element listy to tablica ($cA\_J$), kolejne to krotki trzech tablic. Lista nie jest jednorodna, więc trzeba pamiętać, że \kod{coefficients[0]} i \kod{coefficients[1]} mają różne typy.
+  \item \kod{mode="periodization"} musi być \emph{taki sam} w rozkładzie i w rekonstrukcji. Gdyby w \kod{waverec2} zostawić domyślne \kod{"symmetric"}, biblioteka zgłosi \kod{ValueError} (rozmiary nie pasują) już przy drugim poziomie.
+  \item \kod{list(coefficients)} zwraca zwykłą listę Pythona (\kod{wavedec2} też zwraca listę, ale jawna konwersja dokumentuje format i pozwala bezpiecznie modyfikować wynik w tygodniu 13).
+  \item Wartość domyślna \kod{"db2"} jest w notebooku zawsze nadpisywana (db1, db3, db5); przy rekonstrukcji trzeba podać tę samą falkę co przy rozkładzie.
+\end{itemize}
+
+\subsection{Krok 2: obraz wszystkich współczynników \kod{coefficient\_image}}
+\begin{lstlisting}
+def coefficient_image(
+    coefficients: list[FloatArray | tuple[FloatArray, FloatArray, FloatArray]],
+) -> FloatArray:
+    """Arrange 2D DWT coefficients into one image for display."""
+
+    def rescale(band: ArrayLike) -> FloatArray:
+        values = np.abs(np.asarray(band, dtype=np.float64))
+        top = values.max()
+        return values * (255.0 / top) if top > 0 else values
+
+    scaled: list[FloatArray | tuple[FloatArray, FloatArray, FloatArray]] = [
+        rescale(coefficients[0])
+    ]
+    for bands in coefficients[1:]:
+        h_band, v_band, d_band = bands
+        scaled.append((rescale(h_band), rescale(v_band), rescale(d_band)))
+    array, _ = pywt.coeffs_to_array(scaled)
+    return np.asarray(array, dtype=np.float64)
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item Funkcja wewnętrzna \kod{rescale} (zdefiniowana wewnątrz innej funkcji) jest widoczna tylko tutaj. Każde podpasmo jest skalowane \emph{osobno} do $[0,255]$: aproksymacja ma wartości rzędu setek lub tysięcy, a szczegóły rzędu jednostek, więc przy wspólnej skali szczegóły byłyby czarne.
+  \item Bierzemy moduł (\kod{np.abs}), bo szczegóły mają oba znaki; interesuje nas, \emph{gdzie} są duże, a nie jaki mają znak. Dlatego w obrazie układu tło szczegółów jest czarne (a nie szare, jak w kroku 4).
+  \item Warunek \kod{top > 0} chroni przed dzieleniem przez zero dla podpasma złożonego z samych zer (np. obraz stały).
+  \item \kod{pywt.coeffs\_to\_array} zwraca parę \kod{(tablica, wycinki)}; wycinki nie są nam potrzebne, więc przypisujemy je do zmiennej \kod{\_}.
+\end{itemize}
+
+\subsection{Krok 3: notebook, importy}
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import dwt, images
+\end{lstlisting}
+Po zmianie modułu trzeba zrestartować jądro notebooka (pakiet jest zainstalowany w trybie edytowalnym, ale już zaimportowany moduł nie przeładowuje się sam).
+
+\subsection{Krok 4: jeden poziom, cztery podpasma}
+\begin{lstlisting}
+camera = images.load_test_image("camera")
+coefficients = dwt.decompose_image(camera, "db3", 1)
+c_a = coefficients[0]
+c_h, c_v, c_d = coefficients[1]
+labels = {"xlabel": "coefficient column", "ylabel": "coefficient row"}
+fig, axes = plt.subplots(1, 4, figsize=(20, 5))
+images.show_image(c_a, "approximation cA_1", ax=axes[0], scaled=True, **labels)
+images.show_image(c_h, "horizontal details cH_1", ax=axes[1], scaled=True, **labels)
+images.show_image(c_v, "vertical details cV_1", ax=axes[2], scaled=True, **labels)
+images.show_image(c_d, "diagonal details cD_1", ax=axes[3], scaled=True, **labels)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{coefficients} to lista dwuelementowa \kod{[cA\_1, (cH\_1, cV\_1, cD\_1)]}; drugi element rozpakowujemy w jednej linii do trzech zmiennych. Słownik \kod{labels} przekazany jako \kod{**labels} rozwija się w argumenty nazwane \kod{xlabel=..., ylabel=...}: osie liczą współczynniki, nie piksele (jeden współczynnik odpowiada mniej więcej blokowi $2\times2$ pikseli). Wszystkie panele mają \kod{scaled=True}: aproksymacja ma wartości do około 548, szczegóły są ujemne i dodatnie.
+\begin{oczekiwane}
+Cztery panele $256\times256$ (osie od 0 do 255). $cA\_1$ wygląda jak zdjęcie w połowie rozdzielczości. Szczegóły mają szare tło (wartości bliskie zera leżą w środku skali dopasowanej). W $cH\_1$ widać poziome krawędzie: linię budynków na horyzoncie, poziome elementy kamery, a na samym dole jasną linię (efekt okresowego brzegu: dolny wiersz obrazu ,,sąsiaduje'' z niebem z górnego wiersza). W $cV\_1$ wyraźnie świecą pionowe nogi statywu i pionowe kontury budynków, a przy prawym brzegu jasna kolumna (lewy i prawy brzeg obrazu mają różną jasność). $cD\_1$ jest najsłabsze; widać w nim głównie ukośne kontury płaszcza i ziarnistą teksturę trawy. Dla porównania: średni moduł w $cH\_1$, $cV\_1$, $cD\_1$ to około $4{,}7$, $5{,}6$ i $3{,}1$, a w $cA\_1$ około 258.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego jasna linia na dole $cH\_1$ nie odpowiada żadnemu obiektowi na zdjęciu? (Odpowiedź: w trybie \kod{periodization} filtr przy dolnym brzegu bierze też próbki z górnych wierszy. Górny wiersz to jasne niebo (średnio około 194), dolny to ciemniejszy płaszcz i trawa (około 121), więc filtr ,,widzi'' skok, czyli poziomą krawędź, której na zdjęciu nie ma.)
+\end{pytanie}
+\begin{pytanie}
+Co znaczy, że $cH$ reaguje na krawędzie \emph{poziome}, skoro filtr górnoprzepustowy działa w kierunku \emph{pionowym}? (Odpowiedź: krawędź pozioma oznacza zmianę jasności przy przejściu z góry na dół, czyli wzdłuż kolumny. Filtr różnicujący wzdłuż kolumn wykrywa właśnie taką zmianę, a filtr uśredniający wzdłuż wierszy jej nie psuje.)
+\end{pytanie}
+
+\subsection{Krok 5: kilka poziomów w jednym obrazie}
+\begin{lstlisting}
+fig, axes = plt.subplots(1, 3, figsize=(16, 5.5))
+for ax, level in zip(axes, (1, 2, 3), strict=True):
+    layout = dwt.coefficient_image(dwt.decompose_image(camera, "db3", level))
+    images.show_image(layout, f"db3, {level} level(s)", ax=ax, **labels)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{zip(..., strict=True)} łączy panele z poziomami i zgłasza błąd, gdyby ich liczby się różniły. Tu nie ma \kod{scaled=True}: \kod{coefficient\_image} sam skaluje każde podpasmo do $[0,255]$, więc wystarcza skala stała.
+\begin{oczekiwane}
+Trzy obrazy $512\times512$. Dla 1 poziomu: zdjęcie $256\times256$ w lewym górnym rogu, obok ($cV\_1$, prawy górny róg), pod nim ($cH\_1$, lewy dolny) i na ukos ($cD\_1$, prawy dolny) szczegóły na czarnym tle z jasnymi konturami. Dla 2 i 3 poziomów lewy górny róg dzieli się dalej: aproksymacja ma $128\times128$, a potem $64\times64$ współczynników, a wokół niej pojawiają się mniejsze podpasma kolejnych poziomów. Najdrobniejsze szczegóły (poziom 1) są zawsze największe i leżą na zewnątrz. W podpasmach grubszych poziomów kontury są wyraźniejsze, bo każdy współczynnik ,,widzi'' większy fragment obrazu.
+\end{oczekiwane}
+\begin{pytanie}
+Ile współczynników jest w obrazie układu dla 3 poziomów i dlaczego tyle samo, ile pikseli? (Odpowiedź: $64^2 + 3(64^2+128^2+256^2) = 262\,144 = 512^2$; każdy krok zastępuje $n^2$ liczb czterema blokami po $(n/2)^2$, a tryb \kod{periodization} nie dodaje współczynników na brzegach.)
+\end{pytanie}
+
+\subsection{Krok 6: doskonała rekonstrukcja}
+\begin{lstlisting}
+coefficients = dwt.decompose_image(camera, "db5", 4)
+np.abs(dwt.reconstruct_image(coefficients, "db5") - camera).max()
+\end{lstlisting}
+\begin{oczekiwane}
+\kod{np.float64(5.115907697472721e-13)}, czyli maksymalny błąd około $5\cdot10^{-13}$ (notebook mówi ,,około $10^{-12}$''; to ten sam rząd wielkości). Przy jasnościach do 255 to błąd na poziomie dokładności arytmetyki \kod{float64}. Transformata jest odwracalna, a cała ,,stratność'' kompresji z tygodnia 13 będzie pochodzić wyłącznie z wyzerowania współczynników.
+\end{oczekiwane}
+\begin{pytanie}
+Czy błąd rośnie z liczbą poziomów? (Odpowiedź: nieznacznie; przy przygotowaniu zajęć dla db5 wyszło około $2{,}3\cdot10^{-13}$ dla 1 poziomu i $5{,}1\cdot10^{-13}$ dla 4 poziomów. Każdy poziom dokłada kilka działań zmiennoprzecinkowych, ale ortogonalność nie wzmacnia błędów.)
+\end{pytanie}
+
+\subsection{Krok 7: rzadkość, czyli większość współczynników jest mała}
+\begin{lstlisting}
+coefficients = dwt.decompose_image(camera, "db3", 3)
+values = np.concatenate(
+    [np.ravel(coefficients[0])]
+    + [np.ravel(band) for bands in coefficients[1:] for band in bands]
+)
+rank = np.arange(values.size) / values.size
+plt.figure(figsize=(8, 4))
+plt.semilogy(
+    rank, np.sort(np.abs(values))[::-1], label="wavelet coefficients (db3, 3 levels)"
+)
+plt.semilogy(rank, np.sort(camera.ravel())[::-1], label="pixel values")
+plt.xlabel("rank / number of values")
+plt.ylabel("absolute value (log scale)")
+plt.ylim(1e-2, 1e4)
+plt.legend()
+plt.show()
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item Wyrażenie listowe z dwiema pętlami \py{[np.ravel(band) for bands in coefficients[1:] for band in bands]} przechodzi po krotkach poziomów, a w każdej po trzech podpasmach (kolejność pętli jak w zagnieżdżonym \kod{for}). Lista z aproksymacją jest doklejona operatorem \kod{+} dla list.
+  \item \kod{values.size} to $262\,144$; oś pozioma $0$ to największa wartość, $1$ najmniejsza.
+  \item Oś pionowa jest logarytmiczna; \kod{plt.ylim(1e-2, 1e4)} ucina bardzo małe współczynniki (najmniejszy ma moduł rzędu $10^{-30}$) i jedyny piksel o wartości 0, którego nie da się narysować w skali logarytmicznej.
+\end{itemize}
+\begin{oczekiwane}
+Krzywa pikseli zaczyna się przy 255 i opada bardzo powoli (około $150$--$200$ dla większości rangi, potem spadek do około $30$ i na samym końcu do kilku). Krzywa współczynników zaczyna się powyżej $10^3$ (największy około $2104$, to współczynniki $cA\_3$), ale już po około $2\%$ rangi spada do kilkudziesięciu, w połowie rangi wynosi około $1{,}4$, a na końcu spada poniżej $10^{-2}$. Liczbowo: $1\%$ największych współczynników niesie około $93\%$ energii, $2\%$ około $99{,}4\%$.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego pierwsze około $1{,}6\%$ krzywej falkowej to prawie płaski ,,schodek'' powyżej $10^3$? (Odpowiedź: to $64^2=4096$ współczynników $cA\_3$, czyli $1/64$ wszystkich; każdy z nich to około $8$ razy lokalna średnia jasności, więc wszystkie są duże.)
+\end{pytanie}
+
+\subsection{Krok 8: ile energii zostaje w aproksymacji?}
+\begin{lstlisting}
+for name in ("db1", "db3", "db5"):
+    coefficients = dwt.decompose_image(camera, name, 3)
+    share = np.sum(coefficients[0] ** 2) / np.sum(camera**2)
+    print(f"{name}: {share:.4%} of the energy in cA_3 (1/64 of the coefficients)")
+\end{lstlisting}
+\begin{oczekiwane}
+\begin{lstlisting}[language={}]
+db1: 98.3037% of the energy in cA_3 (1/64 of the coefficients)
+db3: 98.5463% of the energy in cA_3 (1/64 of the coefficients)
+db5: 98.5575% of the energy in cA_3 (1/64 of the coefficients)
+\end{lstlisting}
+Udział rośnie z długością filtra, ale coraz wolniej: db1 $\to$ db3 daje około $0{,}24$ punktu procentowego, db3 $\to$ db5 już tylko około $0{,}01$. Format \kod{:.4\%} mnoży liczbę przez 100, wypisuje 4 miejsca po przecinku i dodaje znak procentu.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego wolno dzielić przez \kod{np.sum(camera**2)}, a nie przez sumę kwadratów wszystkich współczynników? (Odpowiedź: transformata w trybie \kod{periodization} jest ortogonalna, więc obie sumy są równe; przy przygotowaniu zajęć obie wyniosły $5\,788\,200\,983$ z dokładnością do błędów zaokrągleń.)
+\end{pytanie}
+\begin{pytanie}
+Czy db5 jest zawsze ,,lepsza'' od db1? (Odpowiedź: nie. Więcej momentów zanikających pomaga w obszarach gładkich, ale dłuższy filtr rozmywa każdą krawędź na więcej współczynników. Dla zdjęcia \kod{camera} zysk jest mały; dla obrazu z płaskich kwadratów w tygodniu 13 wygra db1.)
+\end{pytanie}
+
+\subsection{Krok 9: podsumowanie}
+Zbieramy wnioski: (1) transformata 2D to krok 1D na kolumnach i wierszach; (2) jest ortogonalna, odwracalna i zachowuje liczbę współczynników oraz energię; (3) duże szczegóły pojawiają się tylko na krawędziach, w kierunku zgodnym z nazwą podpasma; (4) prawie cała energia jest w małej aproksymacji i nielicznych dużych szczegółach. Zapowiedź: w tygodniu 13 wyzerujemy małe szczegóły i zobaczymy, ile można stracić bez widocznej różnicy.
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[PyWavelets (\kod{import pywt})] Biblioteka dyskretnych i ciągłych transformat falkowych dla NumPy. Udostępnia rodziny falek (\kod{"haar"}, \kod{"dbN"}, \kod{"symN"}, \kod{"coifN"}, \kod{"biorX.Y"}, ...), transformaty 1D (\kod{dwt}, \kod{wavedec}, tydzień 10), 2D (\kod{dwt2}, \kod{wavedec2}) i $n$-wymiarowe, a także narzędzia do porządkowania współczynników. Obliczenia są w skompilowanym kodzie C.
+  \item[NumPy (\kod{import numpy as np})] Tablice \kod{ndarray} i operacje na nich (opisane w tygodniu 1).
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy; tu dodatkowo wykres z logarytmiczną osią pionową.
+  \item[\kod{wavelets\_lab}] Pakiet kursu; dziś moduły \kod{images} (wczytywanie, wyświetlanie) i \kod{dwt} (transformata 2D).
+\end{description}
+
+\subsection{Funkcje PyWavelets}
+\funkcja{pywt.wavedec2(data, wavelet, mode="symmetric", level=None, axes=(-2, -1))}{PyWavelets}
+Wielopoziomowa dwuwymiarowa dyskretna transformata falkowa.
+\begin{itemize}
+  \item \kod{data}: tablica co najmniej 2D (obraz). Transformowane są dwie osie podane w \kod{axes}, domyślnie dwie ostatnie (wiersze i kolumny).
+  \item \kod{wavelet}: nazwa falki (\kod{"db1"}, \kod{"db3"}, \kod{"db5"}, ...) albo obiekt \kod{pywt.Wavelet}.
+  \item \kod{mode}: sposób przedłużenia sygnału poza brzeg. Dostępne tryby (\kod{pywt.Modes.modes}): \kod{zero}, \kod{constant}, \kod{symmetric}, \kod{periodic}, \kod{smooth}, \kod{periodization}, \kod{reflect}, \kod{antisymmetric}, \kod{antireflect}. Tylko \kod{"periodization"} daje dokładnie $N/2$ współczynników na krok (dla parzystego $N$) i transformatę ortogonalną; pozostałe dają $\lfloor (N+L-1)/2\rfloor$ współczynników, czyli więcej niż pikseli.
+  \item \kod{level}: liczba poziomów. \kod{None} oznacza maksymalny sensowny poziom wyznaczony przez \kod{pywt.dwt\_max\_level} (dla $512$ i db3 jest to 6). Za duży poziom daje ostrzeżenie, nie błąd.
+  \item Wynik: lista \kod{[cA\_J, (cH\_J, cV\_J, cD\_J), ..., (cH\_1, cV\_1, cD\_1)]}: najpierw najgrubsza aproksymacja, potem krotki szczegółów od najgrubszego do najdrobniejszego poziomu. \kod{cH} to szczegóły ,,poziome'' (filtr górnoprzepustowy wzdłuż osi 0, czyli wzdłuż kolumn), \kod{cV} ,,pionowe'' (górnoprzepustowy wzdłuż osi 1), \kod{cD} ukośne.
+  \item Pułapka: z \kod{"periodization"} biblioteka nie wymaga podzielności boków przez $2^J$; przy nieparzystej długości dokleja próbkę i liczba współczynników przestaje być równa liczbie pikseli. Dlatego funkcje kursu zakładają boki podzielne przez $2^J$.
+\end{itemize}
+
+\funkcja{pywt.waverec2(coeffs, wavelet, mode="symmetric", axes=(-2, -1))}{PyWavelets}
+Odwrotność \kod{wavedec2}. Przyjmuje listę w tym samym formacie, tę samą falkę i \emph{ten sam} tryb. Zwraca tablicę \kod{float64} (dla danych rzeczywistych). Jeżeli tryb nie zgadza się z rozkładem, rozmiary podpasm nie pasują i zgłaszany jest \kod{ValueError} (,,coeffs must all be of equal size''). Krotki szczegółów mogą zawierać \kod{None} (podpasmo traktowane jak zera). W tygodniu 13 przekażemy tu współczynniki po progowaniu.
+
+\funkcja{pywt.coeffs\_to\_array(coeffs, padding=0, axes=None)}{PyWavelets}
+Skleja listę współczynników z \kod{wavedec2} w jedną tablicę 2D w klasycznym układzie: aproksymacja w lewym górnym rogu, dla każdego poziomu $cV$ po prawej, $cH$ poniżej, $cD$ na ukos. Zwraca parę \kod{(arr, coeff\_slices)}: \kod{arr} to tablica (dla obrazu $512\times512$ i trybu \kod{periodization} też $512\times512$), a \kod{coeff\_slices} to lista, która mówi, gdzie leży każde podpasmo. Jej pierwszy element to para wycinków aproksymacji, a kolejne to słowniki z kluczami \kod{"ad"} ($cV$), \kod{"da"} ($cH$), \kod{"dd"} ($cD$); np. dla 2 poziomów \kod{"da"} poziomu 2 to \kod{(slice(128, 256), slice(0, 128))}. Litery opisują kolejno osie: \kod{a} oznacza filtr aproksymujący, a \kod{d} szczegółowy. Parametr \kod{padding} to wartość wpisywana w puste miejsca, gdy podpasma nie wypełniają prostokąta (w innych trybach niż \kod{periodization}). Funkcja odwrotna: \kod{pywt.array\_to\_coeffs(arr, coeff\_slices, output\_format="wavedec2")}.
+
+\funkcja{pywt.Wavelet(name): dec\_lo, dec\_hi, dec\_len, vanishing\_moments\_psi}{PyWavelets (klasa)}
+Obiekt falki (opisany w tygodniach 9 i 10). Funkcje 2D przyjmują samą nazwę i tworzą go wewnętrznie. Atrybuty przydatne dziś: \kod{dec\_lo} i \kod{dec\_hi} to filtry analizy $h$ i $g$ (z nich korzystają funkcje 1D modułu), \kod{dec\_len} to długość filtra (2, 6, 10 dla db1, db3, db5), \kod{vanishing\_moments\_psi} to liczba momentów zanikających (1, 3, 5), \kod{orthogonal} to \kod{True} dla falek Daubechies.
+
+\subsection{NumPy}
+\funkcja{np.asarray(a, dtype=np.float64)}{NumPy}
+Zamiana na tablicę \kod{float64} bez kopiowania, gdy nie trzeba (opisane w tygodniu 1). W \kod{decompose\_image} gwarantuje, że obraz całkowitoliczbowy nie zostanie przetworzony w arytmetyce całkowitej.
+
+\funkcja{np.abs(x), a.max()}{NumPy}
+Moduł element po elemencie i największy element. \kod{np.abs(a - b).max()} to norma maksimum różnicy, którą mierzymy błąd rekonstrukcji.
+
+\funkcja{np.ravel(a), a.ravel()}{NumPy}
+Spłaszcza tablicę do 1D (wiersz po wierszu). Zwraca widok, gdy się da, w przeciwnym razie kopię. Tu zamienia każde podpasmo $k\times k$ w wektor długości $k^2$.
+
+\funkcja{np.concatenate(lista\_tablic)}{NumPy}
+Skleja tablice wzdłuż istniejącej osi (domyślnie 0). Wszystkie tablice 1D z listy tworzą jeden wektor długości równej sumie długości. Argumentem jest \emph{lista} (lub krotka) tablic, nie kilka osobnych argumentów.
+
+\funkcja{np.sort(a)}{NumPy}
+Zwraca posortowaną rosnąco \emph{kopię} (nie zmienia \kod{a}). Odwrócenie kolejności to wycinek \kod{[::-1]} (krok $-1$); jest to widok, nie kopia.
+
+\funkcja{np.arange(n)}{NumPy}
+Tablica $0,1,\dots,n-1$. \kod{np.arange(values.size) / values.size} to ranga przeskalowana do $[0,1)$.
+
+\funkcja{np.sum(a), a ** 2}{NumPy}
+Suma wszystkich elementów i potęgowanie element po elemencie; razem dają energię $\sum a_i^2$ (kwadrat normy Frobeniusa).
+
+\funkcja{a.shape, a.size}{atrybuty ndarray}
+Kształt i liczba elementów; przydatne do sprawdzenia, że $cA\_1$ ma kształt \kod{(256, 256)}, a obraz układu \kod{(512, 512)}.
+
+\subsection{Matplotlib}
+\funkcja{plt.subplots(1, 4, figsize=(20, 5))}{matplotlib.pyplot}
+Figura z czterema panelami w jednym wierszu; \kod{axes} to tablica obiektów \kod{Axes} (opisane w tygodniu 1).
+
+\funkcja{plt.semilogy(x, y, label=...)}{matplotlib.pyplot}
+Jak \kod{plt.plot}, ale oś pionowa jest logarytmiczna: równe odstępy oznaczają mnożenie przez 10. Wartości $\le 0$ nie są rysowane. Argument \kod{label} to podpis w legendzie.
+
+\funkcja{plt.ylim(dolna, górna)}{matplotlib.pyplot}
+Ustala zakres osi pionowej; tu $10^{-2}$ do $10^4$.
+
+\funkcja{plt.legend()}{matplotlib.pyplot}
+Rysuje legendę z napisów podanych w \kod{label=}.
+
+\funkcja{plt.figure, plt.xlabel, plt.ylabel, plt.tight\_layout, plt.show}{matplotlib.pyplot}
+Nowa figura, podpisy osi, poprawa odstępów i wyświetlenie (opisane w tygodniu 1).
+
+\subsection{Elementy języka Python}
+\funkcja{c\_h, c\_v, c\_d = coefficients[1]}{rozpakowanie krotki}
+Przypisanie kolejnych elementów krotki do kolejnych zmiennych; liczba zmiennych musi być równa długości krotki (inaczej \kod{ValueError}).
+
+\funkcja{f(**słownik)}{rozpakowanie słownika}
+Przekazuje pary klucz--wartość jako argumenty nazwane. \kod{show\_image(c\_a, ..., **labels)} to to samo co \kod{show\_image(c\_a, ..., xlabel="coefficient column", ylabel="coefficient row")}.
+
+\funkcja{zip(a, b, strict=True)}{wbudowana}
+Łączy elementy dwóch sekwencji w pary; \kod{strict=True} (Python 3.10+) zgłasza błąd, gdy sekwencje mają różną długość.
+
+\funkcja{[f(b) for t in lista for b in t]}{wyrażenie listowe}
+Zagnieżdżone pętle w jednym wyrażeniu; kolejność jak w zwykłych zagnieżdżonych pętlach \kod{for}.
+
+\funkcja{f"\{share:.4\%\}", f"\{level\}"}{f-string}
+Format \kod{.4\%} mnoży przez 100, daje 4 miejsca po przecinku i znak \%.
+
+\funkcja{def rescale(...) wewnątrz innej funkcji}{funkcja zagnieżdżona}
+Funkcja pomocnicza widoczna tylko w ciele funkcji zewnętrznej.
+
+\funkcja{a if warunek else b}{wyrażenie warunkowe}
+Wartość \kod{a}, gdy warunek jest prawdziwy, inaczej \kod{b}; w \kod{rescale} chroni przed dzieleniem przez zero.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.dwt}}
+\funkcja{decompose\_image(image, wavelet="db2", level=3) -> list}{wavelets\_lab.dwt}
+Dwuwymiarowa DWT obrazu przez \kod{pywt.wavedec2} w trybie \kod{periodization}. \kod{image}: obraz w szarościach o bokach podzielnych przez $2^{\text{level}}$; \kod{wavelet}: nazwa falki; \kod{level}: liczba poziomów. Zwraca listę \kod{[cA\_J, (cH\_J, cV\_J, cD\_J), ..., (cH\_1, cV\_1, cD\_1)]} z tablicami \kod{float64}. Łączna liczba współczynników równa się liczbie pikseli.
+
+\funkcja{reconstruct\_image(coefficients, wavelet="db2") -> FloatArray}{wavelets\_lab.dwt}
+Odwrotność \kod{decompose\_image} (\kod{pywt.waverec2}, \kod{periodization}). Trzeba podać tę samą falkę. Zwraca obraz \kod{float64}, bez obcinania do $[0,255]$ (ważne w tygodniu 13).
+
+\funkcja{coefficient\_image(coefficients) -> FloatArray}{wavelets\_lab.dwt}
+Układa wszystkie podpasma w jeden obraz rozmiaru oryginału; każde podpasmo po wzięciu modułu jest osobno przeskalowane do $[0,255]$. Służy tylko do oglądania, nie do obliczeń (skalowanie gubi znaki i proporcje między podpasmami).
+
+\funkcja{analysis\_step, synthesis\_step, decompose, reconstruct}{wavelets\_lab.dwt (napisane w tygodniu 10)}
+Jednowymiarowy algorytm Mallata napisany od zera: krok analizy (filtrowanie i decymacja), krok syntezy oraz wersje wielopoziomowe w formacie \kod{pywt.wavedec}. Nie są wywoływane w tym notebooku; przydają się do sprawdzenia wzorów $cA=HXH^T$ itd.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.images} używane w notebooku}
+\funkcja{load\_test\_image(name="camera") -> FloatArray}{wavelets\_lab.images (opisane w tygodniu 1)}
+Wczytuje obraz testowy z \kod{skimage.data}; \kod{"camera"} to obraz $512\times512$ w szarościach, \kod{float64} na $[0,255]$.
+
+\funkcja{show\_image(image, title=None, ax=None, scaled=False, xlabel="column [pixel]", ylabel="row [pixel]") -> Axes}{wavelets\_lab.images (opisane w tygodniu 1)}
+Wyświetla obraz w 256 odcieniach szarości. \kod{scaled=True} dopasowuje skalę do minimum i maksimum danych (potrzebne dla podpasm, które nie są jasnościami); \kod{xlabel}, \kod{ylabel} zmieniamy na ,,coefficient column/row''.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Różne tryby w rozkładzie i rekonstrukcji (np. brak \kod{mode="periodization"} w \kod{waverec2}): \kod{ValueError} o niezgodnych rozmiarach albo zły wynik.
+  \item Rekonstrukcja inną falką niż rozkład (np. rozkład db5, rekonstrukcja domyślną db2): wynik nie przypomina oryginału, choć kod działa bez błędu.
+  \item Traktowanie \kod{coefficients[1]} jako najdrobniejszego poziomu. To \emph{najgrubsze} szczegóły; najdrobniejsze są w \kod{coefficients[-1]}.
+  \item Pomylenie $cH$ z $cV$: $cH$ to krawędzie poziome (zmiana z góry na dół). W \kod{coeffs\_to\_array} $cH$ leży w lewej dolnej ćwiartce, nie w prawej górnej.
+  \item Wyświetlanie podpasm bez \kod{scaled=True}: szczegóły (w większości bliskie zera, także ujemne) wychodzą prawie czarne, a $cA$ (do około 548) w dużej części białe.
+  \item Obraz o bokach niepodzielnych przez $2^J$: PyWavelets nie zgłosi błędu, ale liczba współczynników przestaje się zgadzać z liczbą pikseli.
+  \item Interpretowanie jasnej linii na brzegu $cH\_1$ i $cV\_1$ jako krawędzi na zdjęciu (to efekt okresowego przedłużenia).
+  \item \kod{np.concatenate(a, b)} zamiast \kod{np.concatenate([a, b])}: drugi argument jest wtedy traktowany jako numer osi.
+  \item Zapominanie o restarcie jądra po dopisaniu funkcji do \kod{dwt.py}: \kod{AttributeError: module 'wavelets\_lab.dwt' has no attribute 'decompose\_image'}.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Jakie wymiary mają wszystkie tablice w \kod{dwt.decompose\_image(camera, "db3", 3)}? (Odp.: $cA\_3$: $64\times64$; szczegóły poziomu 3: $64\times64$, poziomu 2: $128\times128$, poziomu 1: $256\times256$, po trzy na poziom.)
+  \item Zapisz $cA$, $cH$, $cV$, $cD$ jednego poziomu przez macierze $H$, $G$ i obraz $X$. Dlaczego z ortogonalności $W$ wynika zachowanie energii? (Odp.: $cA=HXH^T$, $cH=GXH^T$, $cV=HXG^T$, $cD=GXG^T$; $Y=WXW^T$ i $\|WXW^T\|_F=\|X\|_F$, bo mnożenie przez macierz ortogonalną z lewej i z prawej nie zmienia normy Frobeniusa.)
+  \item Dlaczego średnia wartość $cA\_3$ to 8 razy średnia jasność obrazu? (Odp.: $\sum_m h_m=\sqrt2$; na każdym poziomie filtr działa w dwóch kierunkach, co daje czynnik 2, a po trzech poziomach $2^3=8$.)
+  \item Sprawdź samodzielnie, że \kod{dwt.decompose\_image(camera, "db3", 1)[1][0]} jest równe \kod{pywt.dwt2(camera, "db3", mode="periodization")[1][0]}. (Odp.: \kod{np.allclose} daje \kod{True}; \kod{wavedec2} z \kod{level=1} to \kod{dwt2}.)
+  \item Powtórz krok 4 dla db1 i porównaj podpasma z db3. (Odp.: obraz jakościowo ten sam; szczegóły db1 to proste różnice sąsiednich pikseli, więc kontury są cieńsze i bardziej ,,schodkowe''.)
+  \item Zmierz udział energii w $cA\_J$ dla db3 i $J=1,2,3,4$. Jak zmienia się wraz z $J$ i dlaczego? (Odp.: maleje, bo kolejne poziomy przenoszą część energii z aproksymacji do szczegółów coraz grubszych skal; przy przygotowaniu zajęć wyszło $99{,}69\%$, $99{,}31\%$, $98{,}55\%$ i $97{,}63\%$.)
+  \item Ile procent współczynników (db3, 3 poziomy) ma moduł mniejszy niż 10? (Odp.: około $81\%$; obliczenie: \kod{np.mean(np.abs(values) < 10)}.)
+\end{enumerate}
+
+\end{document}

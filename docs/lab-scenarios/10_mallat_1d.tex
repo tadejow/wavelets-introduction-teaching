@@ -1,0 +1,485 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{10}{Algorytm Mallata w 1D}{wavelets\_lab.dwt (część 1D), wavelets\_lab.denoising}{notebooks/10\_mallat\_1d.ipynb}
+
+\setlength{\emergencystretch}{3em}
+\begin{document}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item rozumie jeden krok algorytmu Mallata jako ,,filtruj i weź co drugą próbkę'' (analiza) oraz ,,rozrzedź, filtruj i dodaj'' (synteza);
+  \item zapisuje krok analizy jako mnożenie macierzy próbek przez wektor filtra i implementuje go bez pętli, za pomocą macierzy indeksów;
+  \item rozumie, dlaczego okresowe przedłużenie sygnału (\kod{mode="periodization"}) daje przekształcenie ortogonalne: $N$ próbek $\to$ $N/2+N/2$ współczynników, a synteza to transpozycja analizy;
+  \item pisze funkcje \kod{analysis\_step}, \kod{synthesis\_step}, \kod{decompose}, \kod{reconstruct} modułu \kod{wavelets\_lab.dwt} i porównuje je z \kod{pywt.dwt} i \kod{pywt.wavedec};
+  \item odczytuje z wykresu wielopoziomowego rozkładu, gdzie sygnał jest gładki, a gdzie ma skoki (lokalność falek);
+  \item sprawdza tożsamość Parsevala (zachowanie energii) i rozumie, co znaczy, że sygnał jest \emph{rzadki} w bazie falkowej.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--15 min & Teoria: jeden krok Mallata na przykładzie Haara, filtry \kod{dec\_lo}, \kod{dec\_hi}, decymacja, okresowość. \\
+15--20 min & Kod: nagłówek modułu \kod{dwt.py}, sygnał testowy \kod{heavisine}, notebook: wykres HeaviSine. \\
+20--40 min & Live coding: \kod{\_decomposition\_filters}, \kod{\_analysis\_indices}, \kod{analysis\_step}; notebook: porównanie z \kod{pywt.dwt}. \\
+40--55 min & Teoria i kod: ortogonalność, synteza jako transpozycja, \kod{np.add.at}, \kod{synthesis\_step}; notebook: doskonała rekonstrukcja. \\
+55--72 min & Kod: \kod{decompose}, \kod{reconstruct}; notebook: pięć poziomów rozkładu, porównanie z \kod{pywt.wavedec}. \\
+72--85 min & Notebook: energia pasm, tożsamość Parsevala, rzadkość. \\
+85--90 min & Podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Jeden krok na przykładzie Haara}
+Najprostsza falka, Haar, zamienia każdą parę sąsiednich próbek $(x_{2k},x_{2k+1})$ na ich (przeskalowaną) średnią i różnicę:
+\[
+  a_k = \frac{x_{2k}+x_{2k+1}}{\sqrt2},\qquad d_k = \frac{x_{2k}-x_{2k+1}}{\sqrt2},\qquad k=0,\dots,\tfrac N2-1 .
+\]
+Dla $x=(4,6,10,12)$ dostajemy $a=(10/\sqrt2,\,22/\sqrt2)\approx(7{,}071;\ 15{,}556)$ i $d=(-2/\sqrt2,\,-2/\sqrt2)\approx(-1{,}414;\ -1{,}414)$. (Te liczby zwraca \py{dwt.analysis_step([4, 6, 10, 12], "haar")}.) Z $a_k$, $d_k$ odtwarzamy parę: $x_{2k}=(a_k+d_k)/\sqrt2$, $x_{2k+1}=(a_k-d_k)/\sqrt2$. Czynnik $1/\sqrt2$ (zamiast $1/2$) sprawia, że macierz przekształcenia jest \emph{ortogonalna}: $a_k^2+d_k^2=x_{2k}^2+x_{2k+1}^2$.
+
+\subsection{Krok Mallata dla dowolnej falki ortogonalnej}
+Falka Daubechies db2 (i każda inna falka ortogonalna) zastępuje parę wag $(1,1)/\sqrt2$ dłuższym \textbf{filtrem dolnoprzepustowym} $h=(h_0,\dots,h_{L-1})$, a różnicę \textbf{filtrem górnoprzepustowym} $g$. Dla db2 $L=4$ i
+\[
+ h=\Bigl(\tfrac{1+\sqrt3}{4\sqrt2},\tfrac{3+\sqrt3}{4\sqrt2},\tfrac{3-\sqrt3}{4\sqrt2},\tfrac{1-\sqrt3}{4\sqrt2}\Bigr)\approx(0{,}483;\ 0{,}837;\ 0{,}224;\ -0{,}129).
+\]
+Krok analizy to splot z filtrem i \emph{decymacja} (zostawienie co drugiego wyniku). W PyWavelets filtry analizy nazywają się \kod{dec\_lo}, \kod{dec\_hi} (od \emph{decomposition}) i są odwróconymi filtrami syntezy \kod{rec\_lo}, \kod{rec\_hi}. Moduł \kod{dwt} liczy dokładnie
+\[
+  a_k=\sum_{m=0}^{L-1}\mathrm{dec\_lo}[m]\;x_{(2k+L/2-m)\bmod N},\qquad
+  d_k=\sum_{m=0}^{L-1}\mathrm{dec\_hi}[m]\;x_{(2k+L/2-m)\bmod N}.
+\]
+Przesunięcie $L/2$ jest umową, która wyrównuje wynik z PyWavelets; dla Haara ($L=2$) daje to dokładnie wzory z poprzedniego punktu. \textbf{Uwaga na oznaczenia:} w notebooku i w module \kod{dwt} litera $h$ oznacza \kod{dec\_lo}, a w module \kod{mra} (tygodnie 9 i 11) oznacza \kod{rec\_lo}. Oba filtry różnią się tylko kolejnością współczynników.
+
+Intuicja:
+\begin{itemize}
+  \item $\sum_m h_m=\sqrt2$, więc tam, gdzie sygnał jest prawie stały, $a_k\approx\sqrt2\,x_{2k}$: \textbf{aproksymacja} to sygnał w połowie rozdzielczości, przemnożony przez $\sqrt2$.
+  \item Dla db2 $\sum_m g_m=0$ i $\sum_m m\,g_m=0$ (dwa momenty zerowe), więc $d_k=0$ dla sygnału liniowego, a dla gładkiego sygnału $d_k$ jest bardzo małe. \textbf{Detale} są duże tylko tam, gdzie sygnał ma skok lub ostre załamanie.
+\end{itemize}
+
+\subsection{Okresowość i ortogonalność}
+Sygnał długości $N$ traktujemy jak okresowy: indeks $N$ to znowu $0$ (stąd ,,$\bmod N$''). Wtedy z $N$ próbek (parzyste $N$) powstaje dokładnie $N/2$ współczynników $a$ i $N/2$ współczynników $d$, a całe przekształcenie $x\mapsto(a,d)$ jest mnożeniem przez macierz $W$ rozmiaru $N\times N$, która jest ortogonalna: $W^TW=I$. Wynika to z warunków na filtry z tygodnia 9 ($\sum_n h_nh_{n+2k}=\delta_k$, ten sam warunek dla $g$, oraz $\sum_n h_ng_{n+2k}=0$). Dwie konsekwencje:
+\begin{enumerate}
+  \item \textbf{Odwrotność to transpozycja}: $x=W^T\binom{a}{d}$. Każdy współczynnik $a_k$ ,,rozsmarowujemy'' z powrotem na te same próbki, z których powstał, z tymi samymi wagami. To jest krok syntezy (rozrzedzenie, filtrowanie, dodanie).
+  \item \textbf{Tożsamość Parsevala}: $\sum_n x_n^2=\sum_k a_k^2+\sum_k d_k^2$. Energia nie ginie, tylko jest rozdzielana między pasma.
+\end{enumerate}
+Domyślny tryb PyWavelets to \kod{mode="symmetric"} (odbicie lustrzane na brzegach); daje on \emph{więcej} niż $N/2$ współczynników w paśmie (np. 513 zamiast 512 dla db2) i nie jest ortogonalny. Dlatego w porównaniach zawsze podajemy \kod{mode="periodization"}.
+
+\subsection{Rozkład wielopoziomowy}
+Algorytm Mallata powtarza krok analizy na aproksymacji:
+\[
+  x=a_0\ \to\ (a_1,d_1),\quad a_1\to(a_2,d_2),\quad\dots,\quad a_{J-1}\to(a_J,d_J).
+\]
+Wynik to $[a_J,d_J,d_{J-1},\dots,d_1]$ o długościach $N/2^J,N/2^J,N/2^{J-1},\dots,N/2$; razem znowu $N$ liczb. Wymagamy, żeby $N$ dzieliło się przez $2^J$. Złożenie przekształceń ortogonalnych jest ortogonalne, więc Parseval zachodzi dla wszystkich pasm razem. Koszt jednego kroku jest proporcjonalny do $N\cdot L$, a każdy kolejny krok działa na dwa razy krótszym sygnale, więc cały rozkład kosztuje $O(N)$ operacji.
+
+Współczynnik $k$ pasma długości $n$ opisuje okolicę punktu $t\approx k/n$ sygnału na $[0,1)$. Dlatego wszystkie pasma można narysować na wspólnej osi $t$ i zobaczyć, że skok sygnału daje duże detale \emph{w tym samym miejscu} na każdym poziomie: falki są zlokalizowane w czasie.
+
+\subsection{Sygnał testowy HeaviSine}
+Donoho i Johnstone zaproponowali sygnał
+\[
+  x(t)=4\sin(4\pi t)-\operatorname{sign}(t-0{,}3)-\operatorname{sign}(0{,}72-t),\qquad t=k/N,\ k=0,\dots,N-1.
+\]
+Poza punktami $0{,}3$ i $0{,}72$ suma dwóch znaków jest stała, a sinusoida jest gładka. W $t=0{,}3$ sygnał spada o 2, w $t=0{,}72$ rośnie o 2. To idealny przykład ,,gładki sygnał z dwoma skokami''.
+
+\subsection{Rzadkość}
+Mówimy, że sygnał jest \emph{rzadki} w bazie, jeśli prawie cała jego energia mieści się w niewielu współczynnikach. Dla HeaviSine i 5 poziomów db2 pasmo $a_5$ (32 z 1024 liczb) zawiera około $99{,}7\%$ energii. Na tym opierają się kompresja i odszumianie (tygodnie 13 i 14).
+
+\begin{zycie}[: mapa w telefonie]
+Oddalając mapę, oglądamy ją w coraz mniejszej rozdzielczości: każde ,,oddalenie'' to jedna aproksymacja $a_j$, czyli ten sam teren opisany dwa razy mniejszą liczbą punktów. Przybliżając, aplikacja musi dorysować szczegóły; w algorytmie Mallata są to dokładnie detale $d_j$, a funkcja \kod{reconstruct} pokazuje, że $a_5$ i wszystkie $d_j$ wystarczą, by wrócić do pełnego sygnału bez żadnej straty (błąd rzędu $10^{-15}$).
+\end{zycie}
+
+\begin{zycie}[: czujnik z nagłym skokiem]
+Rejestrator temperatury pokazuje gładki cykl dobowy, ale w chwili przeniesienia czujnika w inne miejsce odczyt nagle skacze. To jest sygnał typu HeaviSine. Patrząc na detale $d_1,\dots,d_5$ w notebooku, moment skoku widać od razu: wszystkie pasma mają duży współczynnik w tym samym położeniu $t$, a gładki cykl daje detale bliskie zeru.
+\end{zycie}
+
+\begin{zycie}[: wolne łącze]
+Stacja pomiarowa wysyłająca dane przez bardzo wolne łącze mogłaby wysłać najpierw 32 liczby pasma $a_5$ zamiast 1024 próbek: notebook pokazuje, że niosą one ponad $99\%$ energii sygnału. Resztę (detale) wysyła się, gdy jest potrzebna. Jak dokładnie wybierać, które współczynniki zachować, będzie tematem tygodnia 13.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 1: nagłówek modułu \kod{dwt.py}}
+Studenci tworzą plik \kod{src/wavelets\_lab/dwt.py} (funkcje 2D tego modułu powstaną w tygodniu 12).
+\begin{lstlisting}
+"""Mallat algorithm in 1D and the 2D discrete wavelet transform (weeks 10, 12).
+
+Signals are treated as periodic, which makes the transform orthogonal and
+matches ``mode="periodization"`` of PyWavelets.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pywt
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+\end{lstlisting}
+Do omówienia: z PyWavelets bierzemy na razie tylko \emph{współczynniki filtrów} (\kod{pywt.Wavelet}); sam algorytm piszemy od zera, a funkcje \kod{pywt.dwt} i \kod{pywt.wavedec} służą wyłącznie do sprawdzenia wyniku.
+
+\subsection{Krok 2: sygnał testowy \kod{heavisine} i pierwsza komórka notebooka}
+Funkcja pochodzi z modułu \kod{wavelets\_lab.denoising}, który w całości powstanie w tygodniu 14; teraz wystarczy ta jedna funkcja.
+\begin{lstlisting}
+def heavisine(n: int = 1024) -> FloatArray:
+    """Return the Donoho-Johnstone HeaviSine test signal on ``[0, 1)``."""
+    t = np.arange(n) / n
+    return np.asarray(
+        4.0 * np.sin(4.0 * np.pi * t) - np.sign(t - 0.3) - np.sign(0.72 - t),
+        dtype=np.float64,
+    )
+\end{lstlisting}
+Do omówienia: \py{np.sign} zwraca $-1$, $0$ albo $1$; dla $t\in(0{,}3;\,0{,}72)$ suma dwóch znaków to $-2$, poza tym przedziałem $0$ (z dokładnością do pojedynczych punktów). Siatka $t=k/n$ nie zawiera punktu $1$, co pasuje do sygnału okresowego.
+
+Notebook, importy i wykres sygnału:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+import pywt
+
+from wavelets_lab import denoising, dwt
+\end{lstlisting}
+\begin{lstlisting}
+x = denoising.heavisine(1024)
+t = np.arange(x.size) / x.size
+plt.figure(figsize=(10, 3))
+plt.plot(t, x)
+plt.xlabel("t")
+plt.ylabel("x(t)")
+plt.title("HeaviSine")
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Sinusoida o dwóch okresach na $[0,1)$, o wartościach od $-6$ do $4$, ze skokiem w dół o 2 w $t=0{,}3$ i skokiem w górę o 2 w $t=0{,}72$.
+\end{oczekiwane}
+
+\subsection{Krok 3: filtry i macierz indeksów}
+\begin{lstlisting}
+def _decomposition_filters(wavelet: str) -> tuple[FloatArray, FloatArray]:
+    filters = pywt.Wavelet(wavelet)
+    return (
+        np.asarray(filters.dec_lo, dtype=np.float64),
+        np.asarray(filters.dec_hi, dtype=np.float64),
+    )
+
+
+def _analysis_indices(n: int, length: int) -> NDArray[np.int_]:
+    # Entry [k, m] is the sample index multiplied by filter tap m in output k.
+    k = np.arange(n // 2)[:, np.newaxis]
+    m = np.arange(length)[np.newaxis, :]
+    return np.asarray((2 * k + length // 2 - m) % n)
+\end{lstlisting}
+Do omówienia: w \kod{\_analysis\_indices} kolumna \kod{k} o kształcie $(n/2,1)$ i wiersz \kod{m} o kształcie $(1,L)$ dają przez rozgłaszanie macierz $(n/2,L)$. Warto wypisać ją na tablicy dla $n=8$, $L=4$:
+\[
+\texttt{\_analysis\_indices(8, 4)}=\begin{pmatrix}2&1&0&7\\4&3&2&1\\6&5&4&3\\0&7&6&5\end{pmatrix}.
+\]
+Wiersz $k$ to próbki, które wchodzą do wyniku $k$; kolejne wiersze przesuwają się o 2 (decymacja), a \kod{7} w pierwszym wierszu i \kod{0} w ostatnim to okresowe ,,zawinięcie'' indeksów (operator \kod{\%}).
+
+\begin{pytanie}
+Ile razy każda próbka występuje w macierzy indeksów dla $L=4$? (Odpowiedź: dwa razy, czyli $L/2$; macierz ma $nL/2$ pozycji, a próbek jest $n$.)
+\end{pytanie}
+
+\subsection{Krok 4: jeden krok analizy}
+\begin{lstlisting}
+def analysis_step(x: ArrayLike, wavelet: str = "db2") -> tuple[FloatArray, FloatArray]:
+    """Perform one step of the Mallat algorithm: filter and downsample."""
+    signal = np.asarray(x, dtype=np.float64)
+    if signal.size % 2:
+        raise ValueError("the signal length must be even")
+    low, high = _decomposition_filters(wavelet)
+    samples = signal[_analysis_indices(signal.size, low.size)]
+    return samples @ low, samples @ high
+\end{lstlisting}
+Do omówienia: \kod{signal[idx]} z macierzą indeksów to indeksowanie zaawansowane; wynik ma kształt macierzy indeksów, $(N/2,L)$. Wiersz $k$ pomnożony skalarnie przez filtr daje $a_k$, więc całe pasmo to jedno mnożenie macierzy przez wektor \kod{samples @ low}. Nie ma pętli po $k$.
+
+Notebook:
+\begin{lstlisting}
+approximation, detail = dwt.analysis_step(x, "db2")
+expected = pywt.dwt(x, "db2", mode="periodization")
+t_half = np.arange(approximation.size) * 2 / x.size
+fig, axes = plt.subplots(1, 2, figsize=(14, 3.5))
+axes[0].plot(t_half, approximation)
+axes[0].set_title("approximation a_1")
+axes[1].plot(t_half, detail)
+axes[1].set_title("detail d_1")
+for ax in axes:
+    ax.set_xlabel("position t")
+    ax.set_ylabel("coefficient")
+plt.tight_layout()
+plt.show()
+np.abs(approximation - expected[0]).max(), np.abs(detail - expected[1]).max()
+\end{lstlisting}
+\begin{oczekiwane}
+Dwa wykresy po 512 punktów. Aproksymacja ma kształt HeaviSine, ale wartości od około $-8{,}49$ do $5{,}66$, czyli oryginał ($-6$ do $4$) razy $\sqrt2$. Detal jest prawie zerowy (mediana $|d_k|$ około $3\cdot10^{-4}$), z wyjątkiem dwóch par współczynników przy skokach: $0{,}97$ i $-0{,}26$ przy $t=0{,}3$ oraz $-0{,}97$ i $0{,}26$ przy $t=0{,}72$ (indeksy 153--154 i 368--369). Wypisana krotka: różnice od PyWavelets około $1{,}8\cdot10^{-15}$ i $6{,}7\cdot10^{-16}$.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego znak dużego detalu jest przeciwny przy obu skokach? (Odpowiedź: w $t=0{,}3$ sygnał spada, a w $t=0{,}72$ rośnie; detal to ,,ważona różnica'' sąsiednich próbek, więc zmienia znak razem z kierunkiem skoku.)
+\end{pytanie}
+\begin{pytanie}
+Co się stanie, jeśli w \kod{pywt.dwt} pominiemy \kod{mode="periodization"}? (Odpowiedź: domyślny tryb \kod{"symmetric"} da pasma długości 513, więc odejmowanie od naszych tablic długości 512 zakończy się błędem kształtów.)
+\end{pytanie}
+
+\subsection{Krok 5: krok syntezy}
+\begin{lstlisting}
+def synthesis_step(
+    approximation: ArrayLike, detail: ArrayLike, wavelet: str = "db2"
+) -> FloatArray:
+    """Invert :func:`analysis_step`: upsample, filter and add."""
+    coarse = np.asarray(approximation, dtype=np.float64)
+    fine = np.asarray(detail, dtype=np.float64)
+    low, high = _decomposition_filters(wavelet)
+    n = 2 * coarse.size
+    indices = _analysis_indices(n, low.size)
+    signal = np.zeros(n)
+    contributions = coarse[:, np.newaxis] * low + fine[:, np.newaxis] * high
+    np.add.at(signal, indices, contributions)
+    return signal
+\end{lstlisting}
+Do omówienia: analiza to $a=S\,h$, gdzie $S$ to macierz próbek; synteza robi operację sprzężoną: wkład $a_kh_m+d_kg_m$ trafia do próbki \kod{indices[k, m]}. Tablica \kod{contributions} ma ten sam kształt $(N/2,L)$ co macierz indeksów. Każdy indeks występuje w niej kilka razy (patrz pytanie w kroku 3), dlatego musimy użyć \py{np.add.at}: zwykłe \py{signal[indices] += contributions} przy powtórzonym indeksie zapisze tylko \emph{ostatni} wkład zamiast sumy. Przykład do pokazania: dla \py{s = np.zeros(4)} instrukcja \py{s[np.array([0, 0, 1])] += 1} daje \kod{[1, 1, 0, 0]}, a \py{np.add.at(s, np.array([0, 0, 1]), 1)} daje \kod{[2, 1, 0, 0]}.
+
+Notebook:
+\begin{lstlisting}
+np.abs(dwt.synthesis_step(approximation, detail, "db2") - x).max()
+\end{lstlisting}
+\begin{oczekiwane}
+Liczba około $1{,}8\cdot10^{-15}$: doskonała rekonstrukcja z dokładnością do błędów zaokrągleń.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego w syntezie używamy \emph{tych samych} filtrów \kod{dec\_lo}, \kod{dec\_hi} co w analizie, a nie \kod{rec\_lo}, \kod{rec\_hi}? (Odpowiedź: synteza jest transpozycją analizy; sięgnięcie po \kod{rec\_lo} i odwrócenie kolejności sumowania byłoby tym samym, a my odwracamy kolejność ,,za darmo'', używając tej samej macierzy indeksów.)
+\end{pytanie}
+
+\subsection{Krok 6: rozkład wielopoziomowy}
+\begin{lstlisting}
+def decompose(x: ArrayLike, wavelet: str = "db2", level: int = 3) -> list[FloatArray]:
+    """Compute a multilevel DWT by repeating :func:`analysis_step`."""
+    approximation = np.asarray(x, dtype=np.float64)
+    details: list[FloatArray] = []
+    for _ in range(level):
+        approximation, detail = analysis_step(approximation, wavelet)
+        details.append(detail)
+    return [approximation, *details[::-1]]
+\end{lstlisting}
+Do omówienia: detale najdrobniejsze ($d_1$) powstają \emph{pierwsze}, a PyWavelets podaje pasma od najgrubszego, więc listę detali odwracamy (\kod{[::-1]}) i rozpakowujemy gwiazdką do nowej listy. Zmienna pętli \kod{\_} oznacza, że numer iteracji nie jest potrzebny.
+
+Notebook:
+\begin{lstlisting}
+coefficients = dwt.decompose(x, "db2", 5)
+labels = ["a5", "d5", "d4", "d3", "d2", "d1"]
+fig, axes = plt.subplots(len(coefficients) + 1, 1, figsize=(10, 13), sharex=True)
+axes[0].plot(t, x)
+axes[0].set_title("signal")
+for ax, band, label in zip(axes[1:], coefficients, labels, strict=True):
+    ax.plot(np.linspace(0.0, 1.0, band.size, endpoint=False), band, ".-")
+    ax.set_title(f"{label} ({band.size} coefficients)")
+for ax in axes:
+    ax.set_xlabel("position t")
+    ax.set_ylabel("value")
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Siedem paneli o wspólnej osi $t$. Tytuły: \kod{a5 (32 coefficients)}, \kod{d5 (32 ...)}, \kod{d4 (64 ...)}, \kod{d3 (128 ...)}, \kod{d2 (256 ...)}, \kod{d1 (512 ...)}. Pasmo $a_5$ to zgrubny HeaviSine o wartościach od około $-34$ do $22$ (każdy z 5 kroków mnoży poziom o około $\sqrt2$, razem $\approx 5{,}7$). Każdy detal ma wyraźne ,,szpilki'' w okolicy $t\approx0{,}3$ i $t\approx0{,}72$ (największe wartości: $d_5$: $3{,}46$ i $2{,}71$; $d_4$: $1{,}80$ i $-1{,}19$; $d_3$: $1{,}06$ i $0{,}44$; $d_2$: $1{,}12$ i $-0{,}62$; $d_1$: $\pm0{,}97$), a poza nimi jest prawie zerowy. Na najgrubszym poziomie $d_5$ widać też łagodną falę: tam filtr ,,widzi'' już krzywiznę sinusoidy.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego $d_5$ ,,widzi'' sinusoidę, a $d_1$ nie? (Odpowiedź: współczynnik $d_5$ obejmuje około $32$ próbek oryginału, na takim odcinku sinusoida nie jest już prawie liniowa; dwa momenty zerowe db2 usuwają tylko część stałą i liniową.)
+\end{pytanie}
+
+\subsection{Krok 7: rekonstrukcja i porównanie z \kod{pywt.wavedec}}
+\begin{lstlisting}
+def reconstruct(coefficients: list[FloatArray], wavelet: str = "db2") -> FloatArray:
+    """Invert :func:`decompose`."""
+    signal = np.asarray(coefficients[0], dtype=np.float64)
+    for detail in coefficients[1:]:
+        signal = synthesis_step(signal, detail, wavelet)
+    return signal
+\end{lstlisting}
+Do omówienia: idziemy od najgrubszego poziomu: $(a_5,d_5)\to a_4$, $(a_4,d_4)\to a_3$, itd. Kolejność listy $[a_J,d_J,\dots,d_1]$ jest dokładnie tą, której potrzebuje pętla.
+
+Notebook:
+\begin{lstlisting}
+reference = pywt.wavedec(x, "db2", mode="periodization", level=5)
+band_errors = [
+    np.abs(ours - theirs).max()
+    for ours, theirs in zip(coefficients, reference, strict=True)
+]
+max(band_errors), np.abs(dwt.reconstruct(coefficients, "db2") - x).max()
+\end{lstlisting}
+\begin{oczekiwane}
+Krotka około $(1{,}4\cdot10^{-14},\ 7{,}1\cdot10^{-15})$: największa różnica pasm od PyWavelets i błąd rekonstrukcji. Błąd pasma jest większy niż w kroku 4, bo $a_5$ ma wartości rzędu 30, a błąd zaokrąglenia jest względny.
+\end{oczekiwane}
+
+\subsection{Krok 8: gdzie jest energia?}
+\begin{lstlisting}
+energy = np.array([np.sum(band**2) for band in coefficients])
+plt.figure(figsize=(7, 3.5))
+plt.bar(labels, energy / energy.sum())
+plt.yscale("log")
+plt.xlabel("band")
+plt.ylabel("fraction of the energy")
+plt.show()
+energy.sum(), np.sum(x**2)
+\end{lstlisting}
+\begin{oczekiwane}
+Wykres słupkowy w skali logarytmicznej. Udziały energii: $a_5\approx 0{,}9966$, $d_5\approx2{,}4\cdot10^{-3}$, $d_4\approx5{,}0\cdot10^{-4}$, $d_3\approx1{,}5\cdot10^{-4}$, $d_2\approx1{,}8\cdot10^{-4}$, $d_1\approx2{,}1\cdot10^{-4}$. Wypisana krotka: $(9750{,}433197987506,\ 9750{,}433197987502)$, czyli energie pasm sumują się do energii sygnału z dokładnością do ostatnich cyfr (Parseval).
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego udział energii w $d_1$, $d_2$, $d_3$ nie maleje dalej, choć dla gładkiego sygnału detale drobnych skal powinny być coraz mniejsze? (Odpowiedź: w tych pasmach energia pochodzi prawie wyłącznie od dwóch skoków, a skok daje na \emph{każdym} poziomie kilka współczynników rzędu $1$, niezależnie od skali.)
+\end{pytanie}
+Podsumowanie dla grupy: sygnał 1024 próbek został opisany przez 32 liczby niosące $99{,}66\%$ energii i kilka dużych detali przy skokach. Reszta współczynników to prawie zera. To jest ,,rzadkość'', z której skorzystamy w kompresji (tydzień 13) i odszumianiu (tydzień 14).
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Obliczenia na tablicach \kod{ndarray}; tu: indeksowanie macierzą indeksów, mnożenie macierzy przez wektor, \kod{np.add.at}.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy liniowe i słupkowe, siatka paneli ze wspólną osią.
+  \item[PyWavelets (\kod{import pywt})] Biblioteka falek dla Pythona. Dostarcza współczynniki filtrów setek falek (obiekt \kod{pywt.Wavelet}) oraz gotowe przekształcenia (\kod{pywt.dwt}, \kod{pywt.wavedec} i ich odwrotności). W tym tygodniu jest \emph{wzorcem}, z którym porównujemy własną implementację.
+  \item[\kod{wavelets\_lab}] Pakiet kursu; w tym tygodniu moduł \kod{dwt} (część 1D) i funkcja \kod{heavisine} z modułu \kod{denoising}.
+\end{description}
+
+\subsection{PyWavelets}
+\funkcja{pywt.Wavelet(name)}{pywt, klasa}
+Obiekt opisujący falkę dyskretną o nazwie \kod{name}, np. \kod{"haar"} (to samo co \kod{"db1"}), \kod{"db2"}, \dots, \kod{"db38"}, \kod{"sym4"}, \kod{"coif1"}. Listę nazw daje \kod{pywt.wavelist()} (np. \kod{pywt.wavelist("db")}). Nieznana nazwa zgłasza \kod{ValueError}. Najważniejsze atrybuty (wszystkie są zwykłymi listami Pythona liczb \kod{float}, dlatego w module zamieniamy je na tablice przez \kod{np.asarray}):
+\begin{itemize}
+  \item \kod{dec\_lo}: filtr dolnoprzepustowy \emph{analizy} (dekompozycji); dla db2: $[-0{,}129;\ 0{,}224;\ 0{,}837;\ 0{,}483]$;
+  \item \kod{dec\_hi}: filtr górnoprzepustowy analizy; dla db2: $[-0{,}483;\ 0{,}837;\ -0{,}224;\ -0{,}129]$;
+  \item \kod{rec\_lo}, \kod{rec\_hi}: filtry \emph{syntezy} (rekonstrukcji); dla falek ortogonalnych to \kod{dec\_lo}, \kod{dec\_hi} w odwrotnej kolejności (\kod{rec\_lo} db2 $=[0{,}483;\ 0{,}837;\ 0{,}224;\ -0{,}129]$);
+  \item \kod{dec\_len}: długość filtrów $L$ (dla db2: 4), \kod{orthogonal}: \kod{True} dla falek ortogonalnych, \kod{vanishing\_moments\_psi}: liczba momentów zerowych falki (dla db2: 2), \kod{name}, \kod{family\_name} (\kod{"Daubechies"}).
+\end{itemize}
+\kod{print(pywt.Wavelet("db2"))} wypisuje czytelne podsumowanie (rodzina, długość filtrów, ortogonalność, symetria).
+
+\funkcja{pywt.dwt(data, wavelet, mode="symmetric", axis=-1) -> (cA, cD)}{pywt}
+Jeden krok dyskretnego przekształcenia falkowego. \kod{data}: sygnał (tablica); \kod{wavelet}: nazwa lub obiekt \kod{Wavelet}; \kod{mode}: sposób przedłużenia sygnału poza brzegi; \kod{axis}: oś, wzdłuż której liczymy (dla tablic wielowymiarowych). Zwraca krotkę dwóch tablic: aproksymację \kod{cA} i detale \kod{cD}. Z \kod{mode="periodization"} i parzystym $N$ obie mają długość $N/2$ i są równe wynikowi \kod{dwt.analysis\_step}. W innych trybach długość to $\lfloor (N+L-1)/2\rfloor$ (dla $N=1024$, db2: 513). Pułapka: domyślny tryb to \kod{"symmetric"}, nie \kod{"periodization"}. Listę trybów daje \kod{pywt.Modes.modes}.
+
+\funkcja{pywt.idwt(cA, cD, wavelet, mode="symmetric", axis=-1)}{pywt}
+Odwrotność \kod{pywt.dwt}; odpowiednik \kod{dwt.synthesis\_step}. W notebooku nie jest wywoływana, ale przydaje się w zadaniu na koniec: \kod{pywt.idwt(approximation, detail, "db2", mode="periodization")} odtwarza \kod{x} z błędem około $2{,}7\cdot10^{-15}$. Tryb musi być ten sam co w analizie.
+
+\funkcja{pywt.wavedec(data, wavelet, mode="symmetric", level=None, axis=-1)}{pywt}
+Wielopoziomowy rozkład (algorytm Mallata). Zwraca \emph{listę} \kod{[cA\_n, cD\_n, ..., cD\_1]}: najpierw najgrubsza aproksymacja, potem detale od najgrubszego do najdrobniejszego; to ta sama kolejność co w \kod{dwt.decompose}. Gdy \kod{level=None}, PyWavelets wybiera największy sensowny poziom \kod{pywt.dwt\_max\_level(len(data), wavelet)} (dla 1024 próbek i db2 jest to 8, czyli lista 9 tablic). W notebooku: \kod{level=5}, \kod{mode="periodization"}, pasma długości 32, 32, 64, 128, 256, 512.
+
+\funkcja{pywt.waverec(coeffs, wavelet, mode="symmetric", axis=-1)}{pywt}
+Odwrotność \kod{pywt.wavedec}, odpowiednik \kod{dwt.reconstruct}; nie występuje w notebooku, wspominamy dla kompletności.
+
+\subsection{NumPy}
+\funkcja{np.asarray(a, dtype=np.float64)}{NumPy}
+Zamienia listę lub tablicę na \kod{ndarray} typu \kod{float64}, bez kopiowania, jeśli to niepotrzebne. Dzięki temu \kod{analysis\_step([4, 6, 10, 12], "haar")} działa także dla listy.
+
+\funkcja{np.arange(n), np.arange(n) / n}{NumPy}
+Tablica liczb całkowitych $0,1,\dots,n-1$. Podzielona przez $n$ daje siatkę $t=k/n$ na $[0,1)$ (sygnał HeaviSine, oś $t$ w notebooku).
+
+\funkcja{a[:, np.newaxis], a[np.newaxis, :]}{indeksowanie ndarray}
+\kod{np.newaxis} (to samo co \kod{None}) dodaje oś długości 1: wektor \kod{(n,)} staje się kolumną \kod{(n, 1)} lub wierszem \kod{(1, n)}. Kolumna plus wiersz (albo kolumna razy wiersz) daje przez rozgłaszanie macierz: tak powstają macierz indeksów w \kod{\_analysis\_indices} i tablica \kod{contributions} w \kod{synthesis\_step} (\kod{coarse[:, np.newaxis] * low} to iloczyn zewnętrzny).
+
+\funkcja{a \% n}{operator NumPy}
+Reszta z dzielenia element po elemencie. Dla ujemnych liczb wynik jest nieujemny (\kod{-1 \% 8 == 7}), więc \kod{\%} realizuje okresowe ,,zawijanie'' indeksów.
+
+\funkcja{signal[indices]}{indeksowanie zaawansowane (fancy indexing)}
+Gdy indeksem jest tablica liczb całkowitych, wynik ma kształt tej tablicy, a element \kod{[k, m]} to \kod{signal[indices[k, m]]}. Wynik jest \emph{kopią} danych (nie widokiem).
+
+\funkcja{A @ v}{operator mnożenia macierzy}
+Dla macierzy $(N/2, L)$ i wektora długości $L$ daje wektor długości $N/2$: iloczyny skalarne wierszy z filtrem.
+
+\funkcja{np.zeros(n)}{NumPy}
+Tablica \kod{float64} wypełniona zerami; początkowa wartość sygnału, do którego dodajemy wkłady.
+
+\funkcja{np.add.at(a, indices, values)}{NumPy, metoda ufunc}
+Dodaje \kod{values} do \kod{a[indices]} \emph{bez buforowania}: jeśli indeks się powtarza, wszystkie wkłady są sumowane. \kod{indices} i \kod{values} muszą mieć zgodne kształty (tu oba $(N/2,L)$). Modyfikuje \kod{a} w miejscu i zwraca \kod{None}. Pułapka: \kod{a[indices] += values} przy powtórzonych indeksach zapisuje tylko ostatni wkład.
+
+\funkcja{np.sin, np.sign, np.pi}{NumPy}
+Sinus element po elemencie, znak liczby ($-1$, $0$, $1$) element po elemencie, stała $\pi$.
+
+\funkcja{np.abs(a - b).max()}{NumPy}
+Norma maksimum różnicy dwóch tablic; nasza miara zgodności z PyWavelets i jakości rekonstrukcji.
+
+\funkcja{np.sum(band**2)}{NumPy}
+Energia pasma: suma kwadratów współczynników. \kod{band**2} podnosi do kwadratu element po elemencie.
+
+\funkcja{np.linspace(0.0, 1.0, n, endpoint=False)}{NumPy}
+$n$ równo rozłożonych punktów $0,1/n,\dots,(n-1)/n$; bez \kod{endpoint=False} ostatni punkt byłby równy 1, a krok wynosiłby $1/(n-1)$. Tu: położenie $t$ współczynnika w paśmie długości $n$.
+
+\funkcja{np.array(lista)}{NumPy}
+Tworzy tablicę z listy (tu: z listy energii pasm), żeby można ją było podzielić przez sumę.
+
+\funkcja{a.size, a.sum(), a.max()}{atrybut i metody ndarray}
+Liczba elementów, suma i maksimum tablicy.
+
+\subsection{Matplotlib}
+\funkcja{plt.figure(figsize=(w, h)), plt.plot(t, x), plt.xlabel, plt.ylabel, plt.title, plt.show()}{matplotlib.pyplot}
+Nowa figura o rozmiarze w calach, wykres łamanej przez punkty $(t_i,x_i)$, podpisy osi i tytuł, wyświetlenie.
+
+\funkcja{plt.subplots(nrows, ncols, figsize=None, sharex=False)}{matplotlib.pyplot}
+Figura z siatką paneli; zwraca \kod{(fig, axes)}, gdzie \kod{axes} to tablica obiektów \kod{Axes} (przy jednym wierszu lub kolumnie jednowymiarowa: \kod{axes[0]}, \kod{axes[1:]}). \kod{sharex=True} daje wszystkim panelom wspólną oś poziomą: przybliżenie jednego przybliża wszystkie, co ułatwia porównanie położeń skoków.
+
+\funkcja{ax.plot(x, y, ".-"), ax.set\_title, ax.set\_xlabel, ax.set\_ylabel}{matplotlib.axes.Axes}
+Wykres na konkretnym panelu. Format \kod{".-"} rysuje punkty połączone linią, dzięki czemu widać, ile współczynników ma pasmo.
+
+\funkcja{plt.bar(labels, heights)}{matplotlib.pyplot}
+Wykres słupkowy: jeden słupek na etykietę z listy napisów, wysokości z drugiej listy lub tablicy.
+
+\funkcja{plt.yscale("log")}{matplotlib.pyplot}
+Logarytmiczna skala osi pionowej; bez niej słupki $d_j$ (rzędu $10^{-4}$) byłyby niewidoczne obok $a_5$.
+
+\funkcja{plt.tight\_layout()}{matplotlib.pyplot}
+Poprawia odstępy między panelami.
+
+\subsection{Elementy języka Python}
+\funkcja{zip(a, b, c, strict=True)}{wbudowana}
+Łączy kilka sekwencji w krotki kolejnych elementów. \kod{strict=True} (Python 3.10+) zgłasza \kod{ValueError}, gdy sekwencje mają różne długości, zamiast cicho uciąć najdłuższą; chroni przed pomyleniem liczby pasm i etykiet.
+
+\funkcja{[approximation, *details[::-1]]}{rozpakowanie listy}
+\kod{[::-1]} odwraca listę, a gwiazdka wstawia jej elementy do nowej listy.
+
+\funkcja{[wyrażenie for x in sekwencja], max(lista)}{lista składana, wbudowana}
+Tworzenie listy w jednej linii (błędy pasm, energie) i największy element listy.
+
+\funkcja{for \_ in range(level)}{pętla}
+Powtórzenie \kod{level} razy; \kod{\_} to umowna nazwa nieużywanej zmiennej.
+
+\funkcja{tuple[FloatArray, FloatArray], list[FloatArray], NDArray[np.int\_]}{adnotacje typów}
+Opis typu wyniku: para tablic, lista tablic, tablica liczb całkowitych.
+
+\subsection{Funkcje pakietu \kod{wavelets\_lab} z tych zajęć}
+\funkcja{denoising.heavisine(n=1024) -> FloatArray}{wavelets\_lab.denoising}
+Sygnał $4\sin(4\pi t)-\operatorname{sign}(t-0{,}3)-\operatorname{sign}(0{,}72-t)$ na siatce $t=k/n$. Zwraca tablicę \kod{float64} długości \kod{n}.
+
+\funkcja{dwt.\_decomposition\_filters(wavelet) -> (low, high)}{wavelets\_lab.dwt (pomocnicza)}
+Zwraca \kod{dec\_lo} i \kod{dec\_hi} falki \kod{wavelet} jako tablice \kod{float64}.
+
+\funkcja{dwt.\_analysis\_indices(n, length) -> NDArray[np.int\_]}{wavelets\_lab.dwt (pomocnicza)}
+Macierz $(n/2,\,$\kod{length}$)$ o elementach $(2k+\lfloor\text{length}/2\rfloor-m)\bmod n$: numer próbki mnożonej przez współczynnik $m$ filtra w wyniku $k$.
+
+\funkcja{dwt.analysis\_step(x, wavelet="db2") -> (approximation, detail)}{wavelets\_lab.dwt}
+Jeden krok Mallata z okresowym przedłużeniem. \kod{x}: sygnał długości parzystej $N$ (inaczej \kod{ValueError: the signal length must be even}); \kod{wavelet}: nazwa falki ortogonalnej. Zwraca dwie tablice długości $N/2$, równe \kod{pywt.dwt(x, wavelet, mode="periodization")}.
+
+\funkcja{dwt.synthesis\_step(approximation, detail, wavelet="db2") -> FloatArray}{wavelets\_lab.dwt}
+Odwrotność kroku analizy (transpozycja). Argumenty muszą mieć równą długość $N/2$; zwraca sygnał długości $N$. Falka musi być ta sama co w analizie.
+
+\funkcja{dwt.decompose(x, wavelet="db2", level=3) -> list}{wavelets\_lab.dwt}
+\kod{level} kroków analizy; zwraca \kod{[a\_J, d\_J, ..., d\_1]}. Długość \kod{x} powinna dzielić się przez $2^{\text{level}}$; jeśli na którymś poziomie aproksymacja ma nieparzystą długość, \kod{analysis\_step} zgłosi \kod{ValueError}.
+
+\funkcja{dwt.reconstruct(coefficients, wavelet="db2") -> FloatArray}{wavelets\_lab.dwt}
+Odwrotność \kod{decompose}: kolejne kroki syntezy od najgrubszego poziomu.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Porównywanie z \kod{pywt.dwt} bez \kod{mode="periodization"}: pasma mają 513 zamiast 512 elementów i odejmowanie się nie udaje.
+  \item Użycie \kod{rec\_lo}, \kod{rec\_hi} zamiast \kod{dec\_lo}, \kod{dec\_hi}: współczynniki różnią się od PyWavelets (dla HeaviSine o około $1{,}3$), choć rekonstrukcja tą samą funkcją \kod{synthesis\_step} nadal jest doskonała, bo synteza pozostaje transpozycją analizy. Zgodność rekonstrukcji nie dowodzi więc zgodności współczynników.
+  \item Złe przesunięcie w macierzy indeksów (np. bez \kod{length // 2}): pasma są przesunięte cyklicznie względem PyWavelets (różnica aproksymacji dla HeaviSine około $2{,}2$), choć energia się zgadza.
+  \item \kod{signal[indices] += contributions} zamiast \kod{np.add.at}: rekonstrukcja z błędem rzędu wartości sygnału.
+  \item Zapomnienie o odwróceniu listy detali w \kod{decompose}: lista ma kolejność \kod{[a5, d1, d2, ...]} i porównanie z \kod{pywt.wavedec} zawodzi na długościach.
+  \item Rysowanie pasm względem indeksu zamiast położenia $t$: skoki są wtedy na różnych wysokościach osi i trudno je porównać.
+  \item Brak skali logarytmicznej na wykresie energii: widać tylko jeden słupek.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Policz ręcznie krok Haara dla $x=(4,6,10,12)$ i sprawdź z \kod{dwt.analysis\_step(..., "haar")}. (Odp.: $a\approx(7{,}071;\ 15{,}556)$, $d\approx(-1{,}414;\ -1{,}414)$.)
+  \item Ile liczb zwraca \kod{dwt.decompose(x, "db2", 5)} dla $N=1024$ łącznie? (Odp.: $32+32+64+128+256+512=1024$.)
+  \item Dlaczego \kod{energy.sum()} jest równe \kod{np.sum(x**2)}? (Odp.: przekształcenie okresowe jest ortogonalne, więc zachowuje normę euklidesową; tożsamość Parsevala.)
+  \item Sprawdź, że \kod{pywt.idwt(approximation, detail, "db2", mode="periodization")} odtwarza \kod{x}. (Odp.: błąd około $2{,}7\cdot10^{-15}$.)
+  \item Powtórz rozkład z falką \kod{"haar"} i porównaj udział energii w detalach z db2. Czego się spodziewasz i dlaczego? (Odp.: dla Haara $a_5$ niesie około $98{,}4\%$ energii zamiast $99{,}66\%$, a wszystkie detale razem około $1{,}6\%$ zamiast $0{,}34\%$; najwięcej przybywa w $d_5$ (około $1{,}1\%$). Haar ma tylko jeden moment zerowy, więc nie zeruje części liniowej sygnału.)
+  \item Co się stanie, gdy wywołasz \kod{dwt.decompose(x[:1000], "db2", 5)}? (Odp.: $1000\to500\to250\to125$, a na czwartym poziomie długość 125 jest nieparzysta, więc \kod{ValueError}.)
+\end{enumerate}
+
+\end{document}

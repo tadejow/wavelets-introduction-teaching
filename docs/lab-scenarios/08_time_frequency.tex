@@ -1,0 +1,543 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\setlength{\emergencystretch}{3em}
+\ustawzajecia{8}{Analiza czasowo-częstotliwościowa: STFT i CWT}{wavelets\_lab.timefreq}{notebooks/08\_time\_frequency.ipynb}
+
+\begin{document}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item rozumie, dlaczego transformata Fouriera całego sygnału nie mówi, \emph{kiedy} występuje dana częstotliwość;
+  \item zna pojęcie częstotliwości chwilowej i potrafi zapisać świergot (\emph{chirp}) liniowy jako cosinus fazy kwadratowej;
+  \item definiuje krótkoczasową transformatę Fouriera (STFT, transformata Gabora) z oknem Gaussa i wie, jak długość okna ustala rozdzielczość w czasie i w częstotliwości;
+  \item zna zasadę nieoznaczoności Heisenberga w wersji ,,$\Delta t\cdot\Delta f\ge 1/(4\pi)$'' i wie, że okno Gaussa daje w niej równość;
+  \item definiuje ciągłą transformatę falkową (CWT), zna falkę Morleta i związek skala--częstotliwość $f = f_c\cdot r/a$;
+  \item rozumie, że CWT ma krótkie okna dla wysokich częstotliwości i długie dla niskich (stała \emph{względna} rozdzielczość);
+  \item pisze funkcje modułu \kod{wavelets\_lab.timefreq}: \kod{chirp}, \kod{gaussian\_window}, \kod{stft}, \kod{power}, \kod{plot\_time\_frequency}, \kod{scale\_for\_frequency}, \kod{cwt};
+  \item używa \kod{pywt.cwt} i \kod{pywt.central\_frequency} oraz zna obiekt \kod{pywt.ContinuousWavelet};
+  \item czyta spektrogram i skalogram (oś czasu w sekundach, oś częstotliwości w hercach, kolor = energia).
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--10 min & Motywacja: sygnał, którego częstotliwość zmienia się w czasie. Próbkowanie, \kod{rate = 1000} Hz, częstotliwość Nyquista. \\
+10--20 min & Live coding: nagłówek modułu \kod{timefreq.py}, funkcja \kod{chirp}; notebook: sygnał testowy z ,,kliknięciem''. \\
+20--35 min & Teoria: STFT, okno Gaussa, spektrogram, zasada nieoznaczoności. Kod: \kod{gaussian\_window}, notebook: wykres okien. \\
+35--55 min & Kod: \kod{stft}, \kod{power}, \kod{plot\_time\_frequency}; notebook: spektrogramy z oknem 64 i 512 próbek, dyskusja kompromisu. \\
+55--65 min & Teoria: CWT, falka Morleta, częstotliwość centralna, związek skala--częstotliwość. Kod: \kod{scale\_for\_frequency}, notebook: wykres skal. \\
+65--85 min & Kod: \kod{cwt} (opakowanie \kod{pywt.cwt}); notebook: skalogram Morleta, porównanie ze spektrogramami. \\
+85--90 min & Podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Sygnał próbkowany}
+W notebooku sygnał jest próbkowany z częstotliwością $r = \text{\kod{rate}} = 1000$ próbek na sekundę. Próbka numer $n$ odpowiada chwili $t_n = n/r$, więc $4096$ próbek to czas od $0$ do $4{,}095$~s. Częstotliwość mierzymy w hercach (cyklach na sekundę). Największa częstotliwość, jaką da się zobaczyć w sygnale próbkowanym, to \textbf{częstotliwość Nyquista} $r/2 = 500$~Hz; dlatego osie częstotliwości STFT kończą się na $500$~Hz.
+
+\subsection{Częstotliwość chwilowa i świergot liniowy}
+Dla sygnału $\cos(2\pi f t)$ częstotliwość jest stała i równa $f$. Ogólniej, dla sygnału $\cos(2\pi\varphi(t))$ \textbf{częstotliwością chwilową} nazywamy pochodną fazy $\varphi'(t)$ (faza liczona w cyklach). Chcemy, żeby częstotliwość rosła liniowo od $f_0$ do $f_1$ w czasie $T$:
+\[
+  \varphi'(s) = f_0 + \frac{f_1-f_0}{T}\, s ,\qquad s = t - t_0 ,
+\]
+więc całkując,
+\[
+  \varphi(s) = f_0 s + \frac{f_1-f_0}{2T}\, s^2 ,\qquad x(t) = \cos\bigl(2\pi\varphi(t-t_0)\bigr).
+\]
+To jest dokładnie wzór z funkcji \kod{chirp}: faza jest kwadratowa, a częstotliwość liniowa. W notebooku $f_0 = 20$~Hz, $f_1 = 300$~Hz, $T = 4{,}095$~s; na przykład w chwili $t = 2$~s częstotliwość chwilowa wynosi $20 + 280\cdot 2/4{,}095 \approx 156{,}8$~Hz.
+
+Do świergotu dodajemy \textbf{kliknięcie}: dziesięć kolejnych próbek (10~ms) zwiększamy o $3$, począwszy od próbki $2000$, czyli od $t = 2$~s. To prawie impuls: zdarzenie bardzo dobrze zlokalizowane w czasie, ale rozłożone na wiele częstotliwości. Widmo prostokąta o długości 10~ms ma pierwsze zero przy $1/(10\text{ ms}) = 100$~Hz, więc najwięcej energii kliknięcia leży poniżej 100~Hz, ale słabsze ,,listki'' sięgają wyżej.
+
+\subsection{Dlaczego zwykła transformata Fouriera nie wystarcza}
+Transformata Fouriera całego sygnału $\hat x(f) = \int x(t)\,e^{-2\pi i f t}\,dt$ mówi, \emph{ile} jest każdej częstotliwości w całym sygnale. Dla naszego świergotu pokazałaby wszystkie częstotliwości od 20 do 300~Hz, ale tak samo wyglądałby sygnał, w którym częstotliwość maleje, albo zupełnie inny sygnał z tymi samymi modułami współczynników: informacja o czasie siedzi w fazach i jest nieczytelna. Chcemy więc obrazu na \textbf{płaszczyźnie czas--częstotliwość}: ile energii ma sygnał w okolicy chwili $t$ i częstotliwości $f$.
+
+\subsection{Krótkoczasowa transformata Fouriera (STFT, transformata Gabora)}
+Pomysł: oglądamy sygnał przez okno $w$ przesuwane w czasie i liczymy transformatę Fouriera tylko tego kawałka. W wersji ciągłej
+\[
+  S x(\tau, f) = \int x(t)\, w(t-\tau)\, e^{-2\pi i f t}\, dt .
+\]
+W wersji dyskretnej, którą implementuje funkcja \kod{stft}: okno ma $L$ próbek, kolejne kawałki zaczynają się w próbkach $s_m = m\cdot h$ (krok \kod{hop} $= h$), i
+\[
+  X[k, m] = \sum_{n=0}^{L-1} x[s_m + n]\, w[n]\, e^{-2\pi i k n / L},\qquad k = 0, 1, \dots, L/2 .
+\]
+Dla sygnału rzeczywistego wystarczają nieujemne częstotliwości (pozostałe są sprzężone), stąd \kod{np.fft.rfft} i $L/2+1$ wierszy. Wiersz $k$ odpowiada częstotliwości $f_k = k\, r/L$, a kolumna $m$ chwili środka kawałka $t_m = \bigl(s_m + (L-1)/2\bigr)/r$. Liczba kolumn to $\lfloor (N-L)/h \rfloor + 1$, gdzie $N$ to długość sygnału.
+
+\textbf{Spektrogram} to $|X[k,m]|^2$: energia w okolicy $(t_m, f_k)$.
+
+\subsection{Okno Gaussa i zasada nieoznaczoności}
+Okno Gaussa (Gabora) o długości $L$ próbek to
+\[
+  w[n] = \exp\Bigl(-\frac{(n-c)^2}{2\sigma^2}\Bigr),\qquad c = \frac{L-1}{2},\quad \sigma = \frac{L}{6}\ \text{(domyślnie)} .
+\]
+Przy $\sigma = L/6$ końce okna są oddalone od środka o około $3\sigma$, więc wartość na końcach to około $e^{-4{,}5}\approx 0{,}011$: okno prawie łagodnie schodzi do zera i nie ,,tnie'' sygnału ostro.
+
+Dla funkcji $g$ o normie $1$ niech $\Delta t$ będzie odchyleniem standardowym rozkładu $|g(t)|^2$, a $\Delta f$ odchyleniem standardowym rozkładu $|\hat g(f)|^2$. \textbf{Zasada nieoznaczoności Heisenberga} mówi, że
+\[
+  \Delta t\cdot\Delta f \ \ge\ \frac{1}{4\pi},
+\]
+a równość zachodzi dokładnie dla funkcji Gaussa. Dla okna $e^{-t^2/(2\sigma^2)}$ mamy $\Delta t = \sigma/\sqrt2$ i $\Delta f = 1/(2\sqrt2\,\pi\sigma)$. Przy $r = 1000$~Hz:
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+okno & $\sigma$ & $\Delta t$ & $\Delta f$ & odstęp wierszy $r/L$ \\
+\midrule
+$L = 64$ & $10{,}7$ ms & $7{,}5$ ms & $10{,}6$ Hz & $15{,}625$ Hz \\
+$L = 512$ & $85{,}3$ ms & $60{,}3$ ms & $1{,}32$ Hz & $1{,}953$ Hz \\
+\bottomrule
+\end{tabular}
+\end{center}
+Każdy współczynnik STFT ,,widzi'' prostokąt (komórkę Heisenberga) o bokach rzędu $\Delta t\times\Delta f$, \textbf{taki sam dla wszystkich częstotliwości}. Krótkie okno dobrze lokalizuje kliknięcie, ale rozmywa linię świergotu; długie odwrotnie. Nie da się mieć obu naraz, bo pole komórki jest ograniczone od dołu.
+
+\subsection{Ciągła transformata falkowa (CWT)}
+Zamiast okna z wpisaną falą $e^{-2\pi i f t}$ bierzemy jedną funkcję, \textbf{falkę} $\psi$, i jej przeskalowane i przesunięte kopie:
+\[
+  W x(a, b) = \frac{1}{\sqrt a}\int x(t)\,\psi\Bigl(\frac{t-b}{a}\Bigr)\,dt ,\qquad a>0 .
+\]
+Parametr $b$ to położenie w czasie, $a$ to \textbf{skala}: dla dużego $a$ falka jest rozciągnięta (długa i wolno oscylująca), dla małego ściśnięta (krótka i szybka). Czynnik $1/\sqrt a$ sprawia, że wszystkie kopie mają tę samą normę $L^2$. PyWavelets liczy wersję dyskretną, w której $a$ i $b$ są wyrażone w \emph{próbkach}:
+\[
+  C[a, b] = \frac{1}{\sqrt a}\sum_n x[n]\,\psi\Bigl(\frac{n-b}{a}\Bigr).
+\]
+Wynik ma jeden wiersz na każdą skalę i jedną kolumnę na każdą próbkę.
+
+\textbf{Falka Morleta} w PyWavelets (\kod{"morl"}) to
+\[
+  \psi(t) = e^{-t^2/2}\cos(5t),\qquad t\in[-8, 8]
+\]
+(poza tym przedziałem jest praktycznie zerowa): kosinus w obwiedni Gaussa. Jest to więc ,,okno Gaussa z falą w środku'', ale szerokość okna zmienia się razem z częstotliwością fali. Funkcja jest rzeczywista i parzysta. W docstringu modułu występuje też falka \kod{"mexh"} (meksykański kapelusz) $\psi(t) = \frac{2}{\sqrt3\,\pi^{1/4}}(1-t^2)e^{-t^2/2}$; notebook jej nie używa.
+
+\subsection{Skala a częstotliwość}
+Falka ma swoją \textbf{częstotliwość centralną} $f_c$ (w cyklach na jednostkę zmiennej $t$): częstotliwość, przy której jej widmo jest największe. Dla $\cos(5t)$ jest to analitycznie $5/(2\pi)\approx 0{,}796$; PyWavelets wyznacza $f_c$ numerycznie z dyskretnej transformaty Fouriera spróbkowanej falki na przedziale $[-8,8]$ długości $16$ i dostaje $f_c = 13/16 = 0{,}8125$. Falka przeskalowana $\psi(n/a)$ ma częstotliwość $f_c/a$ cykli na próbkę, czyli
+\[
+  f = \frac{f_c\cdot r}{a}\quad[\text{Hz}],\qquad a = \frac{f_c\cdot r}{f}.
+\]
+To \textbf{pseudoczęstotliwość} skali $a$: częstotliwość sinusoidy, na którą falka danej skali reaguje najmocniej. W notebooku: $10$~Hz $\leftrightarrow a = 81{,}25$, $400$~Hz $\leftrightarrow a\approx 2{,}03$.
+
+Obwiednia $e^{-(n-b)^2/(2a^2)}$ ma odchylenie standardowe $a$ próbek, czyli $a/r$ sekund: przy 400~Hz około 2~ms, przy 10~Hz około 81~ms. Ponieważ $a\propto 1/f$, szerokość okna w czasie jest odwrotnie proporcjonalna do częstotliwości, a szerokość pasma proporcjonalna do $f$: stały jest \emph{stosunek} $\Delta f/f$. Dlatego skale wybieramy w postępie geometrycznym (\kod{np.geomspace}) i rysujemy oś częstotliwości w skali logarytmicznej: na takiej osi wszystkie częstotliwości mają tę samą rozdzielczość.
+
+\textbf{Skalogram} to $|C[a,b]|^2$, rysowany w układzie (czas $b/r$, pseudoczęstotliwość $f_c r/a$).
+
+\subsection{Dwie cechy skalogramu z PyWavelets, które widać na rysunku}
+\begin{itemize}
+  \item \textbf{Jasność rośnie ku niskim częstotliwościom.} Dla sinusoidy o amplitudzie 1 i skali dopasowanej do jej częstotliwości suma ma około $a$ istotnych składników, więc $|C|\propto a/\sqrt a = \sqrt a$, a energia $|C|^2\propto a$. Świergot ma stałą amplitudę, a mimo to w skalogramie jest jaśniejszy na początku (niskie $f$, duże $a$) niż na końcu. W naszym uruchomieniu średnia energia maksimum w okolicy $t=0{,}5$~s była około $5$ razy większa niż w okolicy $t=3{,}5$~s, mniej więcej tak, jak stosunek skal.
+  \item \textbf{Prążki.} Falka Morleta w PyWavelets jest rzeczywista, więc $C[a,b]$ jest rzeczywiste i oscyluje w funkcji $b$ razem z sygnałem; $|C|^2$ zeruje się dwa razy na okres. Linia świergotu w skalogramie jest więc ,,prążkowana''.
+\end{itemize}
+
+\begin{zycie}[: radar samochodowy i świergot]
+Radar w samochodzie (asystent tempomatu) wysyła właśnie liniowy świergot: sygnał, którego częstotliwość rośnie liniowo w czasie, dokładnie jak \kod{chirp(t, 20, 300)}, tylko w zakresie gigaherców. Gdyby na spektrogramie radaru narysować sygnał nadawany, wyszłaby ukośna prosta, taka jak w naszym notebooku. Transformata Fouriera całego impulsu radaru pokazałaby tylko ,,pasmo od--do'', bez informacji o kierunku zmiany.
+\end{zycie}
+
+\begin{zycie}[: widok spektrogramu w edytorze dźwięku]
+Edytory dźwięku (np. Audacity) mają widok ,,spektrogram'' z ustawieniem ,,rozmiar okna''. To jest dokładnie parametr \kod{length} z naszego notebooka. Przy małym oknie trzask płyty winylowej (nasze ,,kliknięcie'') jest cienką pionową kreską, ale nuty skrzypiec są grubymi pasami; przy dużym oknie nuty są ostrymi liniami, a trzask rozmazuje się na kilkadziesiąt milisekund. To ten sam kompromis, co przy oknach 64 i 512 próbek.
+\end{zycie}
+
+\begin{zycie}[: wysokie i niskie dźwięki]
+Żeby rozpoznać wysokość bardzo niskiego dźwięku (np. 20~Hz, jeden okres to 50~ms), trzeba go słuchać przez kilka okresów, czyli dłużej niż dźwięku wysokiego (300~Hz, okres 3{,}3~ms). Ucho i CWT ,,myślą'' tak samo: dla niskich częstotliwości długie okno, dla wysokich krótkie. Dlatego w skalogramie kliknięcie jest wąskie u góry i szerokie u dołu.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 0: nagłówek modułu \kod{timefreq.py}}
+Studenci tworzą plik \kod{src/wavelets\_lab/timefreq.py}.
+\begin{lstlisting}
+"""Time-frequency analysis: STFT (Gabor transform) and CWT (week 8)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pywt
+from matplotlib.axes import Axes
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+ComplexArray = NDArray[np.complex128]
+\end{lstlisting}
+Do omówienia: oprócz znanego aliasu \kod{FloatArray} pojawia się \kod{ComplexArray}, bo współczynniki STFT są liczbami zespolonymi. \kod{Axes} importujemy tylko do adnotacji typu argumentu funkcji rysującej. \kod{pywt} to PyWavelets; na tych zajęciach używamy z niego tylko części ,,ciągłej'' (\kod{pywt.cwt}, \kod{pywt.central\_frequency}).
+
+\subsection{Krok 1: świergot \kod{chirp} i sygnał testowy}
+\begin{lstlisting}
+def chirp(t: ArrayLike, f0: float, f1: float) -> FloatArray:
+    """Return a linear chirp whose frequency grows from ``f0`` to ``f1``."""
+    times = np.asarray(t, dtype=np.float64)
+    shifted = times - times[0]
+    duration = shifted[-1]
+    phase = f0 * shifted + (f1 - f0) * shifted**2 / (2.0 * duration)
+    return np.asarray(np.cos(2.0 * np.pi * phase), dtype=np.float64)
+\end{lstlisting}
+Do omówienia: \kod{shifted} to $s = t - t_0$, \kod{duration} to $T$; faza jest w cyklach, dlatego mnożymy przez $2\pi$ dopiero w kosinusie. Pochodna fazy po $s$ to $f_0 + (f_1-f_0)s/T$, czyli $f_0$ na początku i $f_1$ na końcu. Funkcja działa dla dowolnych rosnących chwil, nie tylko zaczynających się od zera.
+
+\begin{pytanie}
+Dlaczego nie wolno napisać po prostu \py{np.cos(2*np.pi*f(t)*t)} z liniową $f(t)$? (Odpowiedź: częstotliwość chwilowa to pochodna fazy; pochodna $f(t)\,t$ to $f(t)+f'(t)\,t$, więc na końcu dostalibyśmy $f_0 + 2(f_1-f_0) = 580$~Hz zamiast $300$~Hz.)
+\end{pytanie}
+
+Pierwsza komórka notebooka:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import timefreq
+\end{lstlisting}
+Sygnał testowy:
+\begin{lstlisting}
+rate = 1000.0
+t = np.arange(4096) / rate
+signal = timefreq.chirp(t, 20.0, 300.0)
+signal[2000:2010] += 3.0  # a short click at t = 2 s
+fig, axes = plt.subplots(1, 2, figsize=(14, 3.5))
+axes[0].plot(t, signal)
+axes[0].set_title("whole signal")
+axes[1].plot(t, signal)
+axes[1].set_xlim(0.0, 0.5)
+axes[1].set_title("first 0.5 s")
+for ax in axes:
+    ax.set_xlabel("time [s]")
+    ax.set_ylabel("amplitude")
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+\kod{t} ma 4096 elementów od $0$ do $4{,}095$~s; \kod{signal} ma kształt \kod{(4096,)}, typ \kod{float64} i zaczyna się od wartości $1$ ($\cos 0$). Lewy panel: oscylacje w obwiedni $[-1,1]$, tak gęste, że widać tylko wypełniony pas, oraz pojedynczy szpic przy $t=2$~s sięgający prawie $4$ (największa wartość to około $3{,}999$, bo $3$ dodaje się do wartości kosinusa). Prawy panel (pierwsze pół sekundy): widać pojedyncze okresy, które wyraźnie się skracają.
+\end{oczekiwane}
+Do omówienia: \py{signal[2000:2010] += 3.0} modyfikuje tablicę w miejscu (wycinek to widok), indeksy $2000,\dots,2009$, czyli 10 próbek $=10$~ms. \kod{ax.set\_xlim} zmienia tylko widoczny zakres, nie dane.
+
+\subsection{Krok 2: okno Gaussa \kod{gaussian\_window}}
+\begin{lstlisting}
+def gaussian_window(length: int, sigma: float | None = None) -> FloatArray:
+    """Return a Gaussian (Gabor) window."""
+    width = length / 6.0 if sigma is None else sigma
+    offsets = np.arange(length) - (length - 1) / 2.0
+    return np.asarray(np.exp(-(offsets**2) / (2.0 * width**2)), dtype=np.float64)
+\end{lstlisting}
+Do omówienia: środek okna to $(L-1)/2$, a nie $L/2$: dla $L=5$ środek to próbka $2$, dla $L=64$ środek wypada \emph{między} próbkami $31$ i $32$. Wtedy żadna próbka nie trafia dokładnie w maksimum, więc największa wartość jest odrobinę mniejsza od $1$ (dla $L=64$ około $0{,}9989$, dla $L=512$ około $0{,}99998$). Wyrażenie warunkowe \py{a if warunek else b} ustala domyślną szerokość.
+
+\begin{lstlisting}
+plt.figure(figsize=(8, 3))
+for length in (64, 512):
+    window = timefreq.gaussian_window(length)
+    plt.plot(
+        np.arange(length) / rate,
+        window,
+        label=f"length {length} ({length / rate:.3f} s)",
+    )
+plt.xlabel("time within the window [s]")
+plt.ylabel("window value")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Dwie krzywe dzwonowe z maksimum (praktycznie) $1$, obie zaczynające się od czasu $0$. Legenda: ,,length 64 (0.064 s)'' i ,,length 512 (0.512 s)''. Wąskie okno kończy się przy $0{,}064$~s, szerokie przy $0{,}512$~s; na końcach oba mają wartość około $0{,}01$.
+\end{oczekiwane}
+\begin{pytanie}
+Jaka jest wartość \kod{gaussian\_window(5, 1.0)}? (Odpowiedź: $e^{-2}, e^{-1/2}, 1, e^{-1/2}, e^{-2}$, czyli około $0{,}135;\ 0{,}607;\ 1;\ 0{,}607;\ 0{,}135$.)
+\end{pytanie}
+
+\subsection{Krok 3: STFT, energia i rysunek}
+\begin{lstlisting}
+def stft(
+    x: ArrayLike, window: ArrayLike, hop: int, rate: float = 1.0
+) -> tuple[FloatArray, FloatArray, ComplexArray]:
+    """Compute the short-time Fourier transform of a real signal."""
+    signal = np.asarray(x, dtype=np.float64)
+    taper = np.asarray(window, dtype=np.float64)
+    if taper.size > signal.size:
+        raise ValueError("the window must not be longer than the signal")
+    if hop <= 0:
+        raise ValueError("hop must be positive")
+    starts = np.arange(0, signal.size - taper.size + 1, hop)
+    segments = np.stack([signal[s : s + taper.size] * taper for s in starts])
+    coefficients = np.fft.rfft(segments, axis=1).T
+    frequencies = np.asarray(np.fft.rfftfreq(taper.size, d=1.0 / rate), dtype=float)
+    times = np.asarray((starts + (taper.size - 1) / 2.0) / rate, dtype=float)
+    return frequencies, times, np.asarray(coefficients, dtype=np.complex128)
+\end{lstlisting}
+Do omówienia, linijka po linijce:
+\begin{itemize}
+  \item \kod{starts}: początki kawałków $0, h, 2h,\dots$; górna granica \kod{signal.size - taper.size + 1} gwarantuje, że ostatni kawałek mieści się w sygnale (bez dopełniania zerami). Skutek: brzegi sygnału (pół okna z każdej strony) nie mają własnych kolumn.
+  \item \kod{segments}: lista składana tworzy kawałki pomnożone przez okno, \kod{np.stack} układa je jako wiersze macierzy o kształcie (liczba kawałków, $L$).
+  \item \kod{np.fft.rfft(..., axis=1)}: FFT każdego wiersza; \kod{.T} transponuje, żeby wiersze odpowiadały częstotliwościom, a kolumny czasom (tak rysuje się spektrogram).
+  \item \kod{rfftfreq(L, d=1/rate)}: częstotliwości $k\,r/L$ w hercach; \kod{times}: środki kawałków w sekundach.
+\end{itemize}
+\begin{lstlisting}
+def power(coefficients: ArrayLike) -> FloatArray:
+    """Return the squared modulus, i.e. a spectrogram or a scalogram."""
+    return np.asarray(np.abs(np.asarray(coefficients)) ** 2, dtype=np.float64)
+
+
+def plot_time_frequency(
+    ax: Axes,
+    times: ArrayLike,
+    frequencies: ArrayLike,
+    values: ArrayLike,
+    title: str | None = None,
+    xlabel: str = "time [s]",
+    ylabel: str = "frequency [Hz]",
+) -> Axes:
+    """Draw a spectrogram or scalogram as a colour map with labelled axes."""
+    ax.pcolormesh(
+        np.asarray(times), np.asarray(frequencies), np.asarray(values), shading="auto"
+    )
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    if title is not None:
+        ax.set_title(title)
+    return ax
+\end{lstlisting}
+Do omówienia: \kod{power} działa tak samo dla współczynników zespolonych (STFT) i rzeczywistych (CWT z falką Morleta). W \kod{plot\_time\_frequency} używamy \kod{pcolormesh}, a nie \kod{imshow}, bo \kod{pcolormesh} rysuje komórki w podanych współrzędnych (sekundy, herce), także dla nierównomiernie rozmieszczonych częstotliwości CWT; \kod{imshow} zna tylko numery wierszy i kolumn i rysuje wiersz $0$ na górze.
+
+Notebook:
+\begin{lstlisting}
+fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+for ax, length in zip(axes, (64, 512), strict=True):
+    freqs, times, coeffs = timefreq.stft(
+        signal, timefreq.gaussian_window(length), 16, rate
+    )
+    timefreq.plot_time_frequency(
+        ax, times, freqs, timefreq.power(coeffs), f"spectrogram, window {length}"
+    )
+    ax.set_ylim(0.0, 400.0)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Rozmiary (sprawdzone): dla okna 64 \kod{freqs} ma 33 elementy ($0, 15{,}625, \dots, 500$~Hz), \kod{times} 253 elementy (od $0{,}0315$ do $4{,}0635$~s), \kod{coeffs} kształt \kod{(33, 253)} i typ \kod{complex128}; dla okna 512: 257 częstotliwości co $1{,}953$~Hz, 225 chwil od $0{,}2555$ do $3{,}8395$~s, kształt \kod{(257, 225)}.
+
+Lewy panel (okno 64): ukośny, \textbf{gruby} pas świergotu od około 20~Hz do około 300~Hz; kliknięcie przy $2$~s to \textbf{cienka pionowa kreska}, najjaśniejsza przy dole osi (widmo 10-milisekundowego prostokąta ma większość energii poniżej 100~Hz). Prawy panel (okno 512): świergot to \textbf{cienka} jasna linia, a kliknięcie to słaba, rozmyta plama szerokości kilkuset milisekund wokół $2$~s, przy niskich częstotliwościach. Oś czasu prawego panelu zaczyna się i kończy około 0{,}26~s od brzegów sygnału (pół okna). Oś pionowa jest obcięta do $[0, 400]$~Hz przez \kod{ax.set\_ylim}.
+\end{oczekiwane}
+\begin{pytanie}
+W chwili $t\approx 1$~s częstotliwość chwilowa świergotu wynosi około $88{,}4$~Hz. Który wiersz spektrogramu ma wtedy największą energię dla okna 64, a który dla 512? (Odpowiedź, sprawdzona: $93{,}75$~Hz, czyli wiersz $6$ siatki co $15{,}625$~Hz, oraz $89{,}84$~Hz na siatce co $1{,}953$~Hz. Dokładność odczytu jest ograniczona odstępem wierszy i szerokością $\Delta f$.)
+\end{pytanie}
+\begin{pytanie}
+Co się stanie, jeśli wywołamy \kod{stft} z \kod{hop = 0} albo z oknem dłuższym niż sygnał? (Odpowiedź: \kod{ValueError} z komunikatem ,,hop must be positive'' albo ,,the window must not be longer than the signal''.)
+\end{pytanie}
+
+\subsection{Krok 4: skale dla CWT, \kod{scale\_for\_frequency}}
+\begin{lstlisting}
+def scale_for_frequency(
+    frequencies: ArrayLike, wavelet: str = "morl", rate: float = 1.0
+) -> FloatArray:
+    """Return the scales whose pseudo-frequencies are ``frequencies``."""
+    centre = pywt.central_frequency(wavelet)
+    return np.asarray(centre * rate / np.asarray(frequencies, dtype=np.float64))
+\end{lstlisting}
+Do omówienia: to wzór $a = f_c\, r/f$. Pokazujemy w konsoli \py{pywt.central_frequency("morl")}, co daje \kod{0.8125}, oraz dla porównania \py{pywt.central_frequency("mexh")}, co daje \kod{0.25}.
+
+\begin{lstlisting}
+frequencies = np.geomspace(10.0, 400.0, 80)
+scales = timefreq.scale_for_frequency(frequencies, "morl", rate)
+plt.figure(figsize=(6, 4))
+plt.loglog(frequencies, scales)
+plt.xlabel("frequency [Hz]")
+plt.ylabel("Morlet scale a")
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+\kod{frequencies}: 80 liczb od $10$ do $400$, każda $\approx 1{,}0478$ razy większa od poprzedniej ($40^{1/79}$). \kod{scales}: od $81{,}25$ (dla 10~Hz) do $2{,}03125$ (dla 400~Hz), malejąco. Na wykresie w skali log--log: prosta o nachyleniu $-1$, bo $\log a = \log(f_c r) - \log f$.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego nie bierzemy częstotliwości rozmieszczonych równomiernie (\kod{np.linspace})? (Odpowiedź: rozdzielczość CWT jest stała względnie, $\Delta f/f = $ const; przy siatce liniowej niskie częstotliwości miałyby za mało wierszy, a wysokie za dużo, zbędnie podobnych.)
+\end{pytanie}
+
+\subsection{Krok 5: CWT i skalogram}
+\begin{lstlisting}
+def cwt(
+    x: ArrayLike,
+    scales: ArrayLike,
+    wavelet: str = "morl",
+    rate: float = 1.0,
+) -> tuple[NDArray[np.inexact], FloatArray]:
+    """Compute the continuous wavelet transform with :func:`pywt.cwt`."""
+    coefficients, frequencies = pywt.cwt(
+        np.asarray(x, dtype=np.float64),
+        np.asarray(scales, dtype=np.float64),
+        wavelet,
+        sampling_period=1.0 / rate,
+    )
+    return np.asarray(coefficients), np.asarray(frequencies, dtype=np.float64)
+\end{lstlisting}
+Do omówienia: całą pracę wykonuje \kod{pywt.cwt}; nasza funkcja tylko ujednolica typy i przelicza \kod{rate} na okres próbkowania \kod{sampling\_period = 1/rate}. Ten argument \textbf{nie zmienia współczynników}, tylko jednostki zwracanych częstotliwości (herce zamiast cykli na próbkę). Typ wyniku \kod{NDArray[np.inexact]} mówi, że współczynniki mogą być rzeczywiste (\kod{"morl"}, \kod{"mexh"}) albo zespolone (falki zespolone, np. \kod{"cmor"}).
+
+\begin{lstlisting}
+coeffs, freqs = timefreq.cwt(signal, scales, "morl", rate)
+fig, ax = plt.subplots(figsize=(8, 5))
+timefreq.plot_time_frequency(ax, t, freqs, timefreq.power(coeffs), "Morlet scalogram")
+ax.set_yscale("log")
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+\kod{coeffs} ma kształt \kod{(80, 4096)} i typ \kod{float64} (Morlet jest rzeczywisty); \kod{freqs} odtwarza dokładnie wybrane częstotliwości od $10$ do $400$~Hz (\py{np.allclose(freqs, frequencies)} daje \kod{True}). Na skalogramie: jasna krzywa świergotu rosnąca od około 20~Hz do około 300~Hz (na osi logarytmicznej nie jest prostą, bo $\log f$ nie jest liniowy w $t$); jest najjaśniejsza na początku i blednie ku wysokim częstotliwościom ($|C|^2\propto a$) i jest prążkowana (falka rzeczywista). Kliknięcie przy $2$~s to pionowa kreska \textbf{wąska u góry i szersza u dołu}. Kolumny skalogramu są w każdej próbce (oś czasu od $0$ do $4{,}095$~s, bez obcinania brzegów jak w STFT). Odczyt częstotliwości: maksimum energii uśrednionej w oknie $\pm 25$~ms wokół $t=1$~s wypada przy $\approx 89{,}8$~Hz (teoria $88{,}4$~Hz), wokół $t=3$~s przy $\approx 228$~Hz (teoria $225$~Hz).
+\end{oczekiwane}
+\begin{pytanie}
+Przy najwyższych częstotliwościach (około 400~Hz) kliknięcie w skalogramie rozpada się na dwie bliskie kreski. Dlaczego? (Odpowiedź: kliknięcie to prostokąt o długości 10~ms, ma dwie krawędzie: przy $2{,}000$ i $2{,}010$~s. Falka o skali $a\approx 2$ ma obwiednię o szerokości rzędu 2~ms, więc rozróżnia obie krawędzie osobno; wewnątrz prostokąta sygnał jest stały i falka o średniej zero go ,,nie widzi''. W danych: w wierszu 400~Hz energia ma dwa maksima oddalone o 10 próbek.)
+\end{pytanie}
+\begin{pytanie}
+Porównaj szerokość kliknięcia na skalogramie przy wysokich częstotliwościach z obiema wersjami spektrogramu. (Odpowiedź: u góry skalogram lokalizuje je lepiej niż nawet okno 64 próbek, bo falka ma tam kilka milisekund; u dołu jest szerokie, za to linia świergotu przy niskich częstotliwościach jest wąska jak dla długiego okna.)
+\end{pytanie}
+
+\subsection{Krok 6: podsumowanie (5 min)}
+Zestawiamy na tablicy: STFT ma stałe komórki $\Delta t\times\Delta f$ (siatka prostokątów jednakowej wielkości), CWT ma komórki o stałym polu, ale wąskie i wysokie dla wysokich częstotliwości, szerokie i niskie dla niskich. Ten sam sygnał, trzy obrazy: każdy z nich jest ,,prawdziwy'', tylko inaczej rozkłada niepewność. Zapowiedź: w kolejnych tygodniach zamiast wszystkich skal weźmiemy tylko skale $2^j$, co prowadzi do analizy wielorozdzielczej i szybkiej dyskretnej transformaty falkowej.
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice \kod{ndarray} i działania na nich (opisane w tygodniu 1). Na tych zajęciach ważny jest moduł \kod{numpy.fft} (szybka transformata Fouriera) oraz typ zespolony \kod{complex128}.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy (opisane w tygodniu 1). Nowe: \kod{pcolormesh}, osie logarytmiczne, legenda.
+  \item[PyWavelets (\kod{import pywt})] Biblioteka transformat falkowych w Pythonie (rdzeń w C/Cythonie). Zawiera falki dyskretne (\kod{pywt.Wavelet}, transformaty \kod{dwt}, \kod{wavedec} itd., kolejne tygodnie) i ciągłe (\kod{pywt.ContinuousWavelet}, \kod{pywt.cwt}). Wersja w środowisku kursu: 1.8.0. Lista nazw falek ciągłych: \kod{pywt.wavelist(kind="continuous")}, czyli rodziny \kod{cgau1}--\kod{cgau8}, \kod{cmor}, \kod{fbsp}, \kod{gaus1}--\kod{gaus8}, \kod{mexh}, \kod{morl}, \kod{shan}.
+  \item[\kod{wavelets\_lab.timefreq}] Moduł kursu z tego tygodnia (\kod{src/wavelets\_lab/timefreq.py}).
+\end{description}
+
+\subsection{PyWavelets: transformata ciągła}
+\funkcja{pywt.cwt(data, scales, wavelet, sampling\_period=1.0, method="conv", axis=-1, *, precision=12)}{PyWavelets}
+Jednowymiarowa ciągła transformata falkowa. Parametry:
+\begin{itemize}
+  \item \kod{data}: sygnał (tablicopodobny). Może mieć więcej wymiarów; wtedy transformata liczona jest wzdłuż osi \kod{axis} (domyślnie ostatniej).
+  \item \kod{scales}: skala lub tablica skal $a$, wyrażonych \emph{w próbkach}. Wszystkie muszą być dodatnie, inaczej \kod{ValueError} (,,scales must only include positive values''). Skale bardzo małe (poniżej około 1) dają falkę opisaną zaledwie kilkoma próbkami, a dla zbyt małych biblioteka zgłasza ,,Selected scale ... too small''.
+  \item \kod{wavelet}: nazwa falki ciągłej (napis, np. \kod{"morl"}) albo obiekt \kod{pywt.ContinuousWavelet}. Podanie falki dyskretnej (np. \kod{"db2"}) kończy się \kod{ValueError}: ,,cwt() requires a continuous wavelet''.
+  \item \kod{sampling\_period}: okres próbkowania $\Delta t = 1/r$. Wpływa \textbf{wyłącznie} na zwracane częstotliwości (dzieli je przez $\Delta t$); współczynniki są od niego niezależne.
+  \item \kod{method}: \kod{"conv"} (splot \kod{np.convolve}, koszt proporcjonalny do liczby skal razy długość sygnału razy długość falki) lub \kod{"fft"} (splot przez FFT, szybszy dla długich sygnałów). Wynik jest ten sam z dokładnością do zaokrągleń.
+  \item \kod{precision}: falka jest tablicowana w $2^{\text{precision}}$ punktach (domyślnie $4096$). Zbyt mała precyzja zniekształca współczynniki dla dużych skal.
+\end{itemize}
+Zwraca krotkę \kod{(coefs, frequencies)}: \kod{coefs} ma kształt \kod{(len(scales),) + data.shape}, czyli dla sygnału 1D jeden wiersz na skalę i jedną kolumnę na próbkę (ta sama długość co sygnał); typ jest rzeczywisty dla falek rzeczywistych (\kod{morl}, \kod{mexh}, \kod{gaus}) i zespolony dla zespolonych (\kod{cmor}, \kod{cgau}, \kod{shan}, \kod{fbsp}). \kod{frequencies} to pseudoczęstotliwości $f_c/(a\,\Delta t)$ w hercach, gdy $\Delta t$ jest w sekundach. Wartości to $C[a,b] = a^{-1/2}\sum_n x[n]\,\overline{\psi((n-b)/a)}$ (sprzężenie ma znaczenie tylko dla falek zespolonych). Szczegół implementacji: biblioteka tablicuje całkę z falki $\int_{-\infty}^{t}\psi$, rozciąga ją do skali $a$, splata z sygnałem i różnicuje (\kod{np.diff}); to dyskretny odpowiednik całki z falką. Pułapki: przy brzegach sygnału (w odległości rzędu kilku $a$ próbek od początku i końca) falka wystaje poza dane, które są traktowane jak zera, więc współczynniki tam są zaburzone; skale nie są przeliczane przez \kod{sampling\_period}, czyli \kod{scales} zawsze podajemy w próbkach.
+
+\funkcja{pywt.central\_frequency(wavelet, precision=8)}{PyWavelets}
+Częstotliwość centralna $f_c$ falki, w cyklach na jednostkę zmiennej, w której falka jest zdefiniowana. Liczona numerycznie: falka jest tablicowana metodą \kod{wavefun(precision)} na swoim przedziale, a $f_c$ to położenie maksimum modułu jej dyskretnej transformaty Fouriera podzielone przez długość przedziału. Dla \kod{"morl"} wynik to \kod{0.8125} ($=13/16$, przybliżenie analitycznego $5/(2\pi)\approx0{,}796$), dla \kod{"mexh"} \kod{0.25}. Przyjmuje nazwę lub obiekt falki. Zwraca liczbę (float).
+
+\funkcja{pywt.scale2frequency(wavelet, scale, precision=8)}{PyWavelets (używana wewnątrz pywt.cwt)}
+Zwraca $f_c/a$, czyli pseudoczęstotliwość skali w cyklach na próbkę. Np. dla \kod{"morl"} i skal $1, 2$: $0{,}8125$ i $0{,}40625$. To z niej pochodzą \kod{frequencies} zwracane przez \kod{pywt.cwt} (po podzieleniu przez \kod{sampling\_period}). Nasza \kod{scale\_for\_frequency} jest jej odwrotnością.
+
+\funkcja{pywt.ContinuousWavelet(name)}{PyWavelets, klasa}
+Opis falki ciągłej; tworzony automatycznie, gdy do \kod{pywt.cwt} lub \kod{pywt.central\_frequency} podajemy nazwę. Atrybuty, które warto pokazać dla \kod{pywt.ContinuousWavelet("morl")}:
+\begin{itemize}
+  \item \kod{name} (\kod{"morl"}), \kod{family\_name} (\kod{"Morlet wavelet"}), \kod{short\_family\_name} (\kod{"morl"});
+  \item \kod{lower\_bound}, \kod{upper\_bound}: przedział, na którym falka jest tablicowana ($-8$ i $8$);
+  \item \kod{complex\_cwt}: czy falka jest zespolona (\kod{False} dla Morleta, więc współczynniki są rzeczywiste);
+  \item \kod{symmetry} (\kod{"symmetric"}), \kod{orthogonal}, \kod{biorthogonal} (\kod{False}: falek ciągłych nie używa się w szybkiej transformacie dyskretnej);
+  \item \kod{center\_frequency}, \kod{bandwidth\_frequency}: parametry falek sparametryzowanych, np. \kod{"cmor1.5-1.0"}; dla \kod{"morl"} są \kod{None};
+  \item metoda \kod{wavefun(level=8)}: zwraca parę \kod{(psi, x)}, wartości falki na $2^{\text{level}}$ równoodległych punktach przedziału $[-8, 8]$. Można nią narysować falkę: \py{psi, x = pywt.ContinuousWavelet("morl").wavefun(10)}, wtedy \kod{psi} równa się $e^{-x^2/2}\cos 5x$ z dokładnością do $10^{-16}$.
+\end{itemize}
+Wydruk obiektu (\kod{print}) pokazuje m.in. ,,Family name: Morlet wavelet'', ,,Symmetry: symmetric'', ,,DWT: False'', ,,CWT: True'', ,,Complex CWT: False''.
+
+\subsection{NumPy}
+\funkcja{np.arange(n), np.arange(start, stop, step)}{NumPy}
+Liczby całkowite $0,1,\dots,n-1$ (lub od \kod{start} co \kod{step}, bez \kod{stop}). \kod{np.arange(4096) / rate} to chwile próbkowania w sekundach; w \kod{stft} \kod{np.arange(0, N - L + 1, hop)} to początki kawałków.
+
+\funkcja{np.asarray(a, dtype=None)}{NumPy (opisane w tygodniu 1)}
+Zamiana na tablicę bez kopiowania, jeśli niepotrzebne. Tutaj zawsze z \kod{dtype=np.float64} na wejściu, żeby np. lista liczb całkowitych nie dała tablicy całkowitej.
+
+\funkcja{np.cos, np.exp, np.pi, np.abs}{NumPy}
+Funkcje działające element po elemencie; \kod{np.pi} to stała $\pi$. \kod{np.abs} dla liczb zespolonych zwraca moduł $|z| = \sqrt{(\mathrm{Re}\,z)^2 + (\mathrm{Im}\,z)^2}$ (typ rzeczywisty).
+
+\funkcja{np.stack(lista\_tablic, axis=0)}{NumPy}
+Skleja tablice tego samego kształtu wzdłuż \emph{nowej} osi. Lista $M$ wektorów długości $L$ daje macierz $M\times L$ (w odróżnieniu od \kod{np.concatenate}, które dałoby jeden wektor długości $ML$).
+
+\funkcja{np.fft.rfft(a, n=None, axis=-1)}{NumPy, moduł numpy.fft}
+Dyskretna transformata Fouriera sygnału rzeczywistego: $\hat a[k] = \sum_{n=0}^{L-1} a[n]\,e^{-2\pi i kn/L}$ dla $k = 0,\dots,\lfloor L/2\rfloor$, czyli $L/2+1$ wartości dla parzystego $L$ (pozostałe są sprzężeniami tych). Bez normalizacji (brak czynnika $1/L$). Argument \kod{axis} wybiera oś: w \kod{stft} \kod{axis=1}, czyli osobno każdy wiersz (kawałek sygnału). Wynik jest typu \kod{complex128}.
+
+\funkcja{np.fft.rfftfreq(n, d=1.0)}{NumPy, moduł numpy.fft}
+Częstotliwości odpowiadające wynikowi \kod{rfft} dla sygnału długości \kod{n} próbkowanego co \kod{d}: $k/(n d)$, $k = 0,\dots,n/2$. Np. \kod{np.fft.rfftfreq(8, d=1/1000)} daje $0, 125, 250, 375, 500$. \kod{d} to okres próbkowania, nie częstotliwość: częsty błąd to podanie \kod{d=rate}.
+
+\funkcja{np.geomspace(start, stop, num=50, endpoint=True)}{NumPy}
+\kod{num} liczb w postępie geometrycznym od \kod{start} do \kod{stop} (włącznie): stosunek kolejnych jest stały, równy $(\text{stop}/\text{start})^{1/(\text{num}-1)}$. Obie granice muszą mieć ten sam znak i być niezerowe. Odpowiednik \kod{np.logspace} podawany wprost w wartościach, a nie wykładnikach.
+
+\funkcja{a[i:j] += c}{indeksowanie ndarray}
+Dodanie stałej do wycinka zmienia oryginalną tablicę (wycinek jest widokiem). Wycinek \kod{a[2000:2010]} ma 10 elementów: indeks końcowy nie jest włączony.
+
+\funkcja{a.T, a.size, a.shape, a[-1]}{atrybuty i indeksowanie ndarray}
+Transpozycja (dla macierzy zamienia wiersze z kolumnami), liczba elementów, kształt, ostatni element (indeks ujemny liczy się od końca).
+
+\funkcja{np.complex128, np.inexact}{typy NumPy}
+\kod{complex128}: liczba zespolona z dwiema częściami \kod{float64}. \kod{np.inexact} to wspólna nadklasa typów zmiennoprzecinkowych i zespolonych; w adnotacji \kod{NDArray[np.inexact]} oznacza ,,tablica rzeczywista lub zespolona''.
+
+\subsection{Matplotlib}
+\funkcja{ax.pcolormesh(X, Y, C, shading="auto")}{matplotlib.axes.Axes}
+Rysuje tablicę \kod{C} o kształcie $(M, N)$ jako siatkę kolorowych komórek. \kod{X} (długości $N$) i \kod{Y} (długości $M$) to współrzędne kolumn i wierszy w jednostkach osi (tu sekundy i herce). Przy \kod{shading="auto"} i współrzędnych tej samej długości co wymiary \kod{C} są one środkami komórek (tryb \kod{"nearest"}). Współrzędne mogą być nierównomierne (logarytmiczne częstotliwości CWT), a wiersz o najmniejszym $Y$ jest na dole (w przeciwieństwie do \kod{imshow}). Domyślna mapa kolorów to \kod{viridis}: ciemny fiolet = mało energii, żółty = dużo; skala dopasowana do danych (min--max).
+
+\funkcja{ax.set\_yscale("log")}{matplotlib.axes.Axes}
+Logarytmiczna oś pionowa: równe odległości na osi odpowiadają równym \emph{ilorazom} wartości (10, 100 itd.). Wszystkie wartości muszą być dodatnie.
+
+\funkcja{plt.loglog(x, y)}{matplotlib.pyplot}
+Wykres liniowy z obiema osiami logarytmicznymi. Zależność potęgowa $y = C x^p$ staje się prostą o nachyleniu $p$.
+
+\funkcja{ax.set\_xlim(a, b), ax.set\_ylim(a, b)}{matplotlib.axes.Axes}
+Widoczny zakres osi; danych nie zmieniają (w notebooku: pierwsze 0{,}5~s sygnału, częstotliwości do 400~Hz).
+
+\funkcja{ax.plot(x, y), plt.plot(x, y, label=...), plt.legend()}{matplotlib}
+Wykres liniowy; argument \kod{label} nadaje krzywej nazwę, a \kod{plt.legend()} (lub \kod{ax.legend()}) rysuje legendę z tymi nazwami.
+
+\funkcja{plt.subplots, plt.figure, ax.set\_title, ax.set\_xlabel, ax.set\_ylabel, plt.xlabel, plt.ylabel, plt.tight\_layout, plt.show}{matplotlib (opisane w tygodniu 1)}
+Tworzenie figur i paneli, tytuły, podpisy osi, układ i wyświetlenie. \kod{plt.subplots(1, 2)} zwraca tablicę dwóch paneli, po której można iterować (\kod{for ax in axes}).
+
+\funkcja{matplotlib.axes.Axes}{matplotlib, klasa}
+Panel z osiami; w module używana tylko jako adnotacja typu argumentu \kod{ax}.
+
+\subsection{Elementy języka Python}
+\funkcja{zip(a, b, strict=True)}{wbudowana}
+Łączy dwie sekwencje w pary \kod{(a[i], b[i])}. Z \kod{strict=True} (Python 3.10+) zgłasza błąd, gdy długości są różne, zamiast po cichu urwać krótszą; w notebooku chroni przed pomyłką liczby paneli i długości okien.
+
+\funkcja{[wyrażenie for s in starts]}{lista składana}
+Tworzy listę, obliczając wyrażenie dla każdego elementu; w \kod{stft} lista kawałków sygnału.
+
+\funkcja{a if warunek else b}{wyrażenie warunkowe}
+Wartość \kod{a}, gdy warunek jest prawdziwy, w przeciwnym razie \kod{b}; w \kod{gaussian\_window} wybór domyślnej szerokości.
+
+\funkcja{f"\{x:.3f\}"}{f-string z formatem}
+Specyfikacja po dwukropku: \kod{.3f} oznacza liczbę stałoprzecinkową z trzema cyframi po kropce (\kod{0.064}).
+
+\funkcja{freqs, times, coeffs = ...}{rozpakowanie krotki}
+Funkcja zwracająca krotkę może przypisać jej elementy do kilku zmiennych naraz; liczba zmiennych musi się zgadzać.
+
+\funkcja{raise ValueError(...)}{instrukcja (opisane w tygodniu 1)}
+Zgłoszenie błędu złej wartości argumentu.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.timefreq}}
+\funkcja{chirp(t, f0, f1) -> FloatArray}{wavelets\_lab.timefreq}
+Świergot liniowy $\cos\bigl(2\pi(f_0 s + (f_1-f_0)s^2/(2T))\bigr)$, $s = t - t_0$, $T = t_{\text{ostatnie}} - t_0$. \kod{t}: rosnące chwile (np. sekundy); \kod{f0}, \kod{f1}: częstotliwości chwilowe na początku i na końcu, w jednostkach odwrotnych do \kod{t}. Zwraca tablicę \kod{float64} tej samej długości. Pułapka: dla jednej chwili ($T=0$) dzielimy przez zero.
+
+\funkcja{gaussian\_window(length, sigma=None) -> FloatArray}{wavelets\_lab.timefreq}
+Okno Gaussa długości \kod{length}, ze środkiem w $(L-1)/2$ i odchyleniem \kod{sigma} próbek (domyślnie $L/6$). Wartość maksymalna $1$ dla nieparzystych $L$, nieco mniejsza dla parzystych.
+
+\funkcja{stft(x, window, hop, rate=1.0) -> (frequencies, times, coefficients)}{wavelets\_lab.timefreq}
+Krótkoczasowa transformata Fouriera sygnału rzeczywistego. \kod{window}: okno (nie dłuższe niż sygnał), \kod{hop}: krok w próbkach (dodatni), \kod{rate}: częstotliwość próbkowania do opisu osi. Zwraca częstotliwości wierszy ($0$ do $r/2$, co $r/L$), środki kawałków w sekundach i macierz zespoloną o kształcie (liczba częstotliwości, liczba chwil). Nie dopełnia brzegów, więc pierwsza i ostatnia chwila są o pół okna od brzegów sygnału. Zgłasza \kod{ValueError} dla za długiego okna lub $\text{hop}\le 0$.
+
+\funkcja{power(coefficients) -> FloatArray}{wavelets\_lab.timefreq}
+$|c|^2$ element po elemencie: spektrogram ze współczynników STFT lub skalogram ze współczynników CWT. Ten sam kształt, typ \kod{float64}.
+
+\funkcja{plot\_time\_frequency(ax, times, frequencies, values, title=None, xlabel="time [s]", ylabel="frequency [Hz]") -> Axes}{wavelets\_lab.timefreq}
+Rysuje mapę \kod{values} o kształcie \kod{(len(frequencies), len(times))} przez \kod{ax.pcolormesh(..., shading="auto")} i podpisuje osie. Nie ustawia skali logarytmicznej ani zakresu: robi to notebook po wywołaniu. Zwraca \kod{ax}.
+
+\funkcja{scale\_for\_frequency(frequencies, wavelet="morl", rate=1.0) -> FloatArray}{wavelets\_lab.timefreq}
+Skale $a = f_c\, r/f$ odpowiadające zadanym częstotliwościom; $f_c$ z \kod{pywt.central\_frequency}. Dla \kod{"morl"}, \kod{rate=1000}: 10~Hz $\mapsto 81{,}25$, 400~Hz $\mapsto 2{,}03125$.
+
+\funkcja{cwt(x, scales, wavelet="morl", rate=1.0) -> (coefficients, frequencies)}{wavelets\_lab.timefreq}
+Opakowanie \kod{pywt.cwt} z \kod{sampling\_period = 1/rate}. Zwraca współczynniki o kształcie \kod{(len(scales), len(x))} (rzeczywiste dla Morleta) i pseudoczęstotliwości skal w hercach.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Faza zapisana jako $f(t)\cdot t$ zamiast całki z częstotliwości: świergot kończy się na złej częstotliwości (patrz pytanie w kroku 1).
+  \item Środek okna w $L/2$ zamiast $(L-1)/2$: okno jest niesymetryczne o pół próbki.
+  \item Brak \kod{.T} po \kod{rfft}: macierz ma kształt (czasy, częstotliwości) i \kod{pcolormesh} zgłasza błąd niezgodności wymiarów albo rysuje bzdury.
+  \item \kod{np.fft.rfftfreq(L, d=rate)} zamiast \kod{d=1/rate}: częstotliwości wychodzą milion razy za małe.
+  \item Podawanie skal CWT w sekundach albo przeliczanie ich przez \kod{sampling\_period}: w PyWavelets skale są zawsze w próbkach, \kod{sampling\_period} zmienia tylko zwracane częstotliwości.
+  \item Wywołanie \kod{pywt.cwt} z falką dyskretną (\kod{"db2"}): \kod{ValueError}, CWT wymaga falki ciągłej.
+  \item Oczekiwanie, że $f = 1/a$: zapominanie o czynniku $f_c$ i o częstotliwości próbkowania.
+  \item Rysowanie skalogramu przez \kod{imshow}: oś częstotliwości odwrócona i opisana numerami wierszy, a nierównomierne skale są rysowane jak równomierne.
+  \item Interpretowanie jaśniejszego początku świergotu na skalogramie jako większej amplitudy sygnału: to skutek normalizacji ($|C|^2\propto a$), a amplituda jest stała.
+  \item Brak \kod{ax.set\_yscale("log")}: przy liniowej osi prawie cały rysunek zajmują wysokie częstotliwości, a ciekawy zakres 10--50~Hz jest ściśnięty na dole.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Ile wierszy i kolumn ma STFT sygnału długości 4096 z oknem długości 128 i krokiem 32? (Odp.: $65$ wierszy, $\lfloor(4096-128)/32\rfloor+1 = 125$ kolumn.)
+  \item Jaka jest częstotliwość chwilowa świergotu z notebooka w chwili $t = 3$~s? (Odp.: $20 + 280\cdot 3/4{,}095\approx 225{,}1$~Hz.)
+  \item Dlaczego okno Gaussa jest ,,najlepsze'' w sensie zasady nieoznaczoności? (Odp.: tylko dla niego $\Delta t\cdot\Delta f = 1/(4\pi)$; dla innych okien iloczyn jest większy.)
+  \item Jaka skala Morleta odpowiada 50~Hz przy $r = 1000$~Hz? (Odp.: $0{,}8125\cdot 1000/50 = 16{,}25$.)
+  \item Jak zmienią się współczynniki \kod{timefreq.cwt}, gdy zmienimy \kod{rate} z 1000 na 1, przy tych samych skalach? (Odp.: wcale; zmienią się tylko częstotliwości, $1000$ razy mniejsze, w cyklach na próbkę.)
+  \item Zadanie: powtórz spektrogram z oknem długości 128 i 256 i oceń, które okno najlepiej pokazuje jednocześnie świergot i kliknięcie.
+  \item Zadanie: policz skalogram tego samego sygnału z falką \kod{"mexh"}; pamiętaj, że skale trzeba wyznaczyć dla tej falki (\kod{scale\_for\_frequency(frequencies, "mexh", rate)}, $f_c = 0{,}25$). Porównaj ostrość linii świergotu z Morletem.
+\end{enumerate}
+
+\end{document}

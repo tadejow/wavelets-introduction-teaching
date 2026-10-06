@@ -1,0 +1,534 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{11}{Falki Daubechies i algorytm kaskadowy}{wavelets\_lab.mra}{notebooks/11\_daubechies\_cascade.ipynb}
+% Greek letters used in the notebook strings (the other substitutions repeat scenariusz.sty).
+\lstset{literate={ą}{{\k{a}}}1 {ć}{{\'c}}1 {ę}{{\k{e}}}1 {ł}{{\l{}}}1
+           {ń}{{\'n}}1 {ó}{{\'o}}1 {ś}{{\'s}}1 {ź}{{\'z}}1 {ż}{{\.z}}1
+           {Ą}{{\k{A}}}1 {Ć}{{\'C}}1 {Ę}{{\k{E}}}1 {Ł}{{\L{}}}1
+           {Ń}{{\'N}}1 {Ó}{{\'O}}1 {Ś}{{\'S}}1 {Ź}{{\'Z}}1 {Ż}{{\.Z}}1
+           {×}{{$\times$}}1 {→}{{$\to$}}1 {–}{{--}}1 {≈}{{$\approx$}}1
+           {φ}{{$\varphi$}}1 {ψ}{{$\psi$}}1}
+\setlength{\emergencystretch}{3em}
+
+\begin{document}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item zna warunki, które musi spełniać filtr ortogonalnej analizy wielorozdzielczej, i rozumie, co znaczy, że falka ma $p$ momentów zerowych;
+  \item rozumie konstrukcję filtrów Daubechies przez faktoryzację spektralną: wielomian $P$, jego pierwiastki, wybór pierwiastków wewnątrz koła jednostkowego;
+  \item pisze funkcję \kod{daubechies\_filter} i sprawdza, że daje te same filtry co PyWavelets;
+  \item rozumie algorytm kaskadowy jako wielokrotne ,,rozrzedź i splataj'' i rysuje nim funkcję skalującą $\varphi$ i falkę $\psi$ dla db1, db2, db3, db5;
+  \item obserwuje zbieżność iteracji oraz wzrost długości i gładkości falek wraz z $p$;
+  \item sprawdza numerycznie $\int\varphi=1$ i $\int\psi=0$;
+  \item rozkłada sygnał na pakiety falkowe (\kod{pywt.WaveletPacket}), rozumie kolejność częstotliwościową węzłów i przeciek energii między pasmami.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--15 min & Teoria: równanie skalujące, warunki na filtr, momenty zerowe, wzór Daubechies na $|m_0|^2$, przykład $p=2$. \\
+15--35 min & Live coding: nagłówek \kod{mra.py}, \kod{daubechies\_filter}, \kod{wavelet\_filters}; notebook: porównanie filtrów z PyWavelets. \\
+35--42 min & \kod{quadrature\_mirror} (przypomnienie z tygodnia 9); notebook: wykres filtrów db4. \\
+42--52 min & Teoria: algorytm kaskadowy, nośnik, $\int\varphi=1$, $\int\psi=0$. \\
+52--70 min & Live coding: \kod{cascade}; notebook: $\varphi$ i $\psi$ dla db1, db2, db3, db5, zbieżność iteracji, całki. \\
+70--85 min & Teoria i kod: pakiety falkowe, \kod{packet\_energies}; notebook: dwie sinusoidy w ośmiu pasmach. \\
+85--90 min & Podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Przypomnienie: filtr analizy wielorozdzielczej}
+Funkcja skalująca spełnia \textbf{równanie skalujące}
+\[
+  \varphi(x)=\sqrt2\sum_{n=0}^{L-1}h_n\,\varphi(2x-n),
+\]
+a falka powstaje z tej samej funkcji $\varphi$ i filtra górnoprzepustowego $g$:
+\[
+  \psi(x)=\sqrt2\sum_{n=0}^{L-1}g_n\,\varphi(2x-n),\qquad g_n=(-1)^n\,h_{L-1-n}.
+\]
+Filtr $h$ (w PyWavelets: \kod{rec\_lo}) ortogonalnej analizy wielorozdzielczej spełnia
+\[
+  \sum_n h_n=\sqrt2,\qquad \sum_n h_n h_{n+2k}=\delta_k\quad(k\in\mathbb Z).
+\]
+Wtedy $\sum_n g_n=0$. W języku funkcji $m_0(\omega)=\frac1{\sqrt2}\sum_n h_ne^{-in\omega}$ warunki te to $m_0(0)=1$ oraz
+\[
+  |m_0(\omega)|^2+|m_0(\omega+\pi)|^2=1 .
+\]
+Filtr Haara $h=(1,1)/\sqrt2$ spełnia je z $L=2$. (Funkcje \kod{quadrature\_mirror} i \kod{wavelet\_filters} zostały napisane w tygodniu 9.)
+
+\subsection{Momenty zerowe}
+Falka ma $p$ \textbf{momentów zerowych}, gdy $\int x^k\psi(x)\,dx=0$ dla $k=0,1,\dots,p-1$. Na poziomie filtra oznacza to $\sum_n n^kg_n=0$ dla $k<p$, czyli: współczynniki detali zerują się na każdym fragmencie sygnału, który jest wielomianem stopnia $<p$. Dla filtrów db$p$ z notebooka można to sprawdzić: dla db4 sumy $\sum_n n^kg_n$ dla $k=0,1,2,3$ są rzędu $10^{-12}$ lub mniej, a dla $k=4$ już nie (około $-12{,}55$). Równoważnie $m_0(\omega)$ ma w $\omega=\pi$ zero rzędu $p$, czyli zawiera czynnik $\bigl(\frac{1+e^{-i\omega}}2\bigr)^p$.
+
+\subsection{Wzór Daubechies}
+Ingrid Daubechies pokazała, że najkrótszy filtr spełniający warunki ortogonalności i mający $p$ momentów zerowych ma długość $L=2p$, a jego $m_0$ spełnia
+\[
+  |m_0(\omega)|^2=\cos^{2p}\!\Bigl(\frac\omega2\Bigr)\,P\Bigl(\sin^2\frac\omega2\Bigr),\qquad
+  P(y)=\sum_{k=0}^{p-1}\binom{p-1+k}{k}y^k .
+\]
+Czynnik $\cos^{2p}(\omega/2)=\bigl|\frac{1+e^{-i\omega}}2\bigr|^{2p}$ to $p$ momentów zerowych; wielomian $P$ jest dobrany tak, żeby zachodziło $|m_0(\omega)|^2+|m_0(\omega+\pi)|^2=1$ (bo $\cos^2$ i $\sin^2$ zamieniają się miejscami przy przesunięciu o $\pi$). Dla $p=1$ mamy $P\equiv1$ i dostajemy Haara.
+
+\subsection{Faktoryzacja spektralna: jak z $|m_0|^2$ dostać $m_0$}
+Znamy tylko $|m_0|^2$; trzeba ,,wyciągnąć pierwiastek''. Podstawiamy $z=e^{-i\omega}$; wtedy
+\[
+  y=\sin^2\frac\omega2=\frac{2-z-z^{-1}}4 .
+\]
+Po pomnożeniu przez $z^{p-1}$ wyrażenie $P(y)$ staje się zwykłym wielomianem zmiennej $z$ stopnia $2(p-1)$. Jego współczynniki są symetryczne (palindromiczne), więc pierwiastki występują parami $r$, $1/r$ (a ponieważ współczynniki są rzeczywiste, również parami sprzężonymi). Z każdej pary wybieramy \emph{jeden} pierwiastek: ten wewnątrz koła jednostkowego, $|r|<1$. Filtr to współczynniki iloczynu
+\[
+  (z+1)^p\prod_{|r|<1}(z-r),
+\]
+przeskalowane tak, żeby ich suma wynosiła $\sqrt2$. Wybór pierwiastków wewnątrz koła daje tak zwany filtr \emph{minimalnofazowy}: największe współczynniki stoją na początku filtra (widać to na wykresie db4 w notebooku). To jest właśnie rodzina db$p$ z PyWavelets.
+
+\textbf{Przykład $p=2$.} $P(y)=1+2y$. Po podstawieniu i pomnożeniu przez $z$: $z\,P=-\tfrac12z^2+2z-\tfrac12$, pierwiastki $2\pm\sqrt3$, czyli $3{,}732$ i $0{,}268$. Wybieramy $r=2-\sqrt3$. Iloczyn $(z+1)^2(z-r)$ ma współczynniki $(1,\ 2-r,\ 1-2r,\ -r)=(1,\ \sqrt3,\ 2\sqrt3-3,\ \sqrt3-2)$; po normalizacji
+\[
+  h=\frac1{4\sqrt2}\bigl(1+\sqrt3,\ 3+\sqrt3,\ 3-\sqrt3,\ 1-\sqrt3\bigr)\approx(0{,}482963;\ 0{,}836516;\ 0{,}224144;\ -0{,}129410),
+\]
+dokładnie to, co wypisuje notebook dla $p=2$.
+
+\subsection{Algorytm kaskadowy}
+Równanie skalujące mówi, że $\varphi$ jest \emph{punktem stałym} przekształcenia $f\mapsto\sqrt2\sum_nh_nf(2\,\cdot\,-n)$. Algorytm kaskadowy iteruje to przekształcenie, zaczynając od ,,impulsu''. W wersji dyskretnej, na ciągach wartości, jeden krok to:
+\begin{enumerate}
+  \item \textbf{rozrzedzenie}: między kolejne wartości wstawiamy zera, $(v_0,v_1,v_2,\dots)\mapsto(v_0,0,v_1,0,v_2,\dots)$;
+  \item \textbf{splot} z filtrem i mnożenie przez $\sqrt2$.
+\end{enumerate}
+Po $J$ krokach ciąg $v_J$ przybliża wartości $\varphi$ w punktach diadycznych $x=m/2^J$. Każdy krok podwaja rozdzielczość siatki. Po rozpisaniu: $v_J=2^{J/2}\,h*(h\!\uparrow\!2)*(h\!\uparrow\!4)*\dots*(h\!\uparrow\!2^{J-1})$, gdzie $h\!\uparrow\!s$ oznacza filtr z $s-1$ zerami między współczynnikami. Dla $J=1$ po prostu $v_1=\sqrt2\,h$, cztery punkty w $x=0;\,0{,}5;\,1;\,1{,}5$ dla db2.
+
+Falkę liczymy z drugiego równania: $\psi(m/2^{J+1})=\sqrt2\sum_ng_n\,\varphi\bigl((m-n2^J)/2^J\bigr)$, czyli splot wartości $\varphi$ z filtrem $g$ rozrzedzonym o $2^J$.
+
+\textbf{Nośnik.} Jeśli $\varphi$ znika poza $[0,a]$, to prawa strona równania skalującego znika poza $[0,(a+L-1)/2]$. Punkt stały: $a=(a+L-1)/2$, czyli $a=L-1$. Dla db$p$ nośnik $\varphi$ i $\psi$ to $[0,2p-1]$: db1 $[0,1]$, db2 $[0,3]$, db3 $[0,5]$, db5 $[0,9]$.
+
+\textbf{Całki.} Całkując równanie skalujące: $\int\varphi=\sqrt2\sum_nh_n\cdot\frac12\int\varphi=\int\varphi$, więc normalizacja $\sum h_n=\sqrt2$ jest zgodna z $\int\varphi=1$ (to właśnie zachowuje algorytm kaskadowy). Dla falki $\int\psi=\sqrt2\sum_ng_n\cdot\frac12\int\varphi=0$, bo $\sum g_n=0$.
+
+\textbf{Gładkość.} db1: $\varphi$ to indykator $[0,1)$, $\psi$ funkcja Haara, obie nieciągłe. db2: funkcja ciągła, ale nieróżniczkowalna, o ,,postrzępionym'', fraktalnym wyglądzie. Wraz ze wzrostem $p$ funkcje są dłuższe i gładsze (db3 ma już ciągłą pochodną). Za gładkość płacimy długością filtra, czyli kosztem obliczeń i gorszą lokalizacją.
+
+\subsection{Pakiety falkowe}
+Sygnał próbkowany z częstotliwością $1024$~Hz zawiera częstotliwości od $0$ do $512$~Hz (częstotliwość Nyquista). Jeden krok Mallata dzieli ten zakres (w przybliżeniu) na pół: aproksymacja $a$ to $0$--$256$~Hz, detal $d$ to $256$--$512$~Hz. Zwykła DWT dzieli dalej tylko $a$, więc pasma mają szerokości $256,128,64,\dots$~Hz. \textbf{Pakiety falkowe} dzielą \emph{każdy} węzeł: po 3 poziomach dostajemy $2^3=8$ pasm o szerokości $512/8=64$~Hz.
+
+\textbf{Nazwy węzłów.} Węzeł opisuje ścieżka liter: \kod{a} (filtr dolnoprzepustowy) i \kod{d} (górnoprzepustowy), np. \kod{"aad"}. Uwaga: decymacja po filtrze górnoprzepustowym \emph{odwraca} widmo (częstotliwość $f$ z pasma $256$--$512$~Hz przechodzi na $512-f$). Dlatego dzieci węzła \kod{d} występują w odwrotnej kolejności i porządek częstotliwościowy na poziomie 3 to
+\[
+  \texttt{aaa, aad, add, ada, dda, ddd, dad, daa}
+\]
+(kod Graya), a nie porządek alfabetyczny (,,naturalny''): \kod{aaa, aad, ada, add, daa, dad, dda, ddd}.
+
+\textbf{Energia i przeciek.} Dla falki ortogonalnej z okresowym przedłużeniem energie węzłów jednego poziomu sumują się do $\sum x_n^2$ (Parseval). Filtry nie są idealne: ich charakterystyki opadają łagodnie w pobliżu granicy pasm, więc składowa leżąca blisko granicy częściowo trafia do sąsiedniego pasma. Szerokość tego ,,zbocza'' jest stała względem częstotliwości próbkowania, więc w hercach jest największa na pierwszym poziomie (próbkowanie 1024~Hz) i maleje dwukrotnie na każdym kolejnym. W notebooku ton $288$~Hz leży tylko $32$~Hz nad granicą $256$~Hz \emph{pierwszego} podziału, gdzie zbocze jest najszersze. Część jego energii przechodzi przez filtr dolnoprzepustowy, a tam po decymacji ,,odbija się'' (aliasing) do $512-288=224$~Hz, czyli do pasma $192$--$256$~Hz. Dłuższy filtr (db8) ma bardziej strome zbocze, więc przeciek jest mniejszy.
+
+\begin{zycie}[: telefon tonowy]
+Naciśnięcie klawisza w telefonie tonowym wysyła sumę dwóch sinusoid o różnych częstotliwościach, a centrala musi rozpoznać, w których pasmach jest energia. Sygnał z sekcji ,,Wavelet packets'' ($\sin(2\pi\cdot32t)+\sin(2\pi\cdot288t)$) to dokładnie taki ,,dwutonowy'' sygnał, a wykres energii pasm pokazuje, jak rozpoznać oba tony: dwa wysokie słupki, w pasmach 0--64~Hz i 256--320~Hz. Notebook pokazuje też, co może przeszkadzać: przeciek do sąsiedniego pasma 192--256~Hz.
+\end{zycie}
+
+\begin{zycie}[: wskaźnik widma w odtwarzaczu muzyki]
+Słupki ,,equalizera'' w odtwarzaczu to energia w kolejnych pasmach częstotliwości, tak jak wykres słupkowy w notebooku. Gdy gra jeden czysty ton, a zapalają się też sąsiednie słupki, widzimy przeciek wynikający z nieidealnych filtrów; w notebooku db8 zmniejsza ten efekt w porównaniu z db4.
+\end{zycie}
+
+\begin{zycie}[: obraz ładowany ,,coraz ostrzej'']
+Gdy przeglądarka wyświetla najpierw zgrubny podgląd, a potem coraz dokładniejszy obraz, każdy etap dodaje szczegóły w dwukrotnie gęstszej siatce. Algorytm kaskadowy w sekcji ,,Convergence of the iterations'' działa tak samo: po 1 iteracji mamy 4 punkty $\varphi$ dla db2, po każdej kolejnej siatka jest dwa razy gęstsza, a po 6 iteracjach wykres praktycznie się już nie zmienia.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 1: nagłówek modułu \kod{mra.py}}
+Moduł istnieje od tygodnia 9 (funkcje \kod{haar\_filter}, \kod{quadrature\_mirror}, \kod{is\_orthonormal\_filter}, \kod{frequency\_response}, \kod{wavelet\_filters}). Przypominamy nagłówek; nowy jest import \kod{comb}:
+\begin{lstlisting}
+"""Multiresolution analysis: filters, Daubechies wavelets, cascade algorithm.
+
+Weeks 9 and 11. A filter is the sequence ``h[n]`` of the scaling equation
+``phi(x) = sqrt(2) sum_n h[n] phi(2x - n)``, normalized so that
+``sum_n h[n] = sqrt(2)``; this is the ``rec_lo`` filter of PyWavelets.
+"""
+
+from __future__ import annotations
+
+from math import comb
+
+import numpy as np
+import pywt
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+
+SQRT2 = float(np.sqrt(2.0))
+\end{lstlisting}
+Do omówienia: \kod{SQRT2} jest zwykłą liczbą Pythona (\kod{float}), a nie tablicą zerowymiarową; \kod{comb(n, k)} to symbol Newtona.
+
+\subsection{Krok 2: filtr Daubechies przez faktoryzację spektralną}
+\begin{lstlisting}
+def daubechies_filter(p: int) -> FloatArray:
+    """Construct the Daubechies filter with ``p`` vanishing moments."""
+    if p < 1:
+        raise ValueError("p must be at least 1")
+    # y = sin^2(w/2) = (2 - z - 1/z) / 4. The polynomial z^(p-1) P(y) in z has
+    # degree 2(p-1); the term y^k occupies the powers p-1-k, ..., p-1+k.
+    poly = np.zeros(2 * p - 1)
+    for k in range(p):
+        term = np.array([float(comb(p - 1 + k, k))])
+        for _ in range(k):
+            term = np.convolve(term, [-0.25, 0.5, -0.25])
+        poly += np.pad(term, p - 1 - k)
+    roots = np.roots(poly) if poly.size > 1 else np.array([])
+    inside = roots[np.abs(roots) < 1.0]
+    taps: NDArray[np.complex128] = np.array([1.0 + 0.0j])
+    for _ in range(p):
+        taps = np.convolve(taps, [1.0, 1.0])
+    for root in inside:
+        taps = np.convolve(taps, [1.0, -root])
+    real = np.real(taps)
+    return np.asarray(real * SQRT2 / real.sum(), dtype=np.float64)
+\end{lstlisting}
+Do omówienia (warto przejść na tablicy dla $p=2$):
+\begin{itemize}
+  \item Wielomiany przechowujemy jako tablice współczynników; \textbf{mnożenie wielomianów to splot} \kod{np.convolve}. Ciąg $[-0{,}25;\ 0{,}5;\ -0{,}25]$ to $y=(2-z-z^{-1})/4$ zapisane od najwyższej potęgi $z^1$ do $z^{-1}$.
+  \item Wyraz $\binom{p-1+k}{k}y^k$ ma $2k+1$ współczynników (potęgi od $z^{-k}$ do $z^k$); \kod{np.pad(term, p - 1 - k)} dokleja po $p-1-k$ zer z obu stron, żeby ustawić go w środku tablicy długości $2p-1$. Dla $p=2$: \kod{poly} $=[0,1,0]+[-0{,}5;\ 1;\ -0{,}5]=[-0{,}5;\ 2;\ -0{,}5]$.
+  \item \kod{np.roots} oczekuje współczynników od najwyższej potęgi; nasz wielomian jest palindromiczny, więc kolejność i tak nie ma znaczenia. Dla $p=1$ tablica ma jeden element (wielomian stały) i pierwiastków nie ma.
+  \item \kod{taps} jest zespolone, bo pierwiastki mogą być zespolone (dla $p\ge3$). Pierwiastki zespolone występują w parach sprzężonych, więc część urojona iloczynu znika z dokładnością do zaokrągleń; \kod{np.real} ją odrzuca.
+  \item Ostatnia linia normalizuje: $\sum h_n=\sqrt2$.
+\end{itemize}
+
+\begin{pytanie}
+Jakie są pierwiastki \kod{poly} dla $p=2$ i który wybieramy? (Odpowiedź: $2\pm\sqrt3\approx3{,}732$ i $0{,}268$; wybieramy $0{,}268$, bo leży wewnątrz koła jednostkowego. Drugi to jego odwrotność.)
+\end{pytanie}
+
+\subsection{Krok 3: filtry PyWavelets do porównania (z tygodnia 9)}
+\begin{lstlisting}
+def wavelet_filters(name: str) -> tuple[FloatArray, FloatArray]:
+    """Return the reconstruction filters of a PyWavelets wavelet."""
+    wavelet = pywt.Wavelet(name)
+    return (
+        np.asarray(wavelet.rec_lo, dtype=np.float64),
+        np.asarray(wavelet.rec_hi, dtype=np.float64),
+    )
+\end{lstlisting}
+Notebook, importy i porównanie:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import mra
+\end{lstlisting}
+\begin{lstlisting}
+for p in range(1, 5):
+    h = mra.daubechies_filter(p)
+    difference = np.abs(h - mra.wavelet_filters(f"db{p}")[0]).max()
+    print(f"p = {p}: {np.round(h, 6)}  difference from pywt: {difference:.1e}")
+\end{lstlisting}
+\begin{oczekiwane}
+Cztery wiersze:
+\begin{lstlisting}
+p = 1: [0.707107 0.707107]  difference from pywt: 0.0e+00
+p = 2: [ 0.482963  0.836516  0.224144 -0.12941 ]  difference from pywt: 2.8e-17
+p = 3: [ 0.332671  0.806892  0.459878 -0.135011 -0.085441  0.035226]  difference from pywt: 5.6e-16
+p = 4: [ 0.230378  0.714847  0.630881 -0.027984 -0.187035  0.030841  0.032883
+ -0.010597]  difference from pywt: 1.1e-15
+\end{lstlisting}
+Filtr db$p$ ma $2p$ współczynników, od $p=2$ pojawiają się współczynniki ujemne, różnice od PyWavelets są na poziomie zaokrągleń. Ostatni filtr nie mieści się w jednej linii i NumPy go łamie.
+\end{oczekiwane}
+
+\subsection{Krok 4: filtr falki \kod{quadrature\_mirror} (z tygodnia 9) i wykres db4}
+\begin{lstlisting}
+def quadrature_mirror(h: ArrayLike) -> FloatArray:
+    """Return the high-pass filter ``g[n] = (-1)**n h[L - 1 - n]``."""
+    low = np.asarray(h, dtype=np.float64)
+    signs = (-1.0) ** np.arange(low.size)
+    return np.asarray(signs * low[::-1], dtype=np.float64)
+\end{lstlisting}
+Notebook:
+\begin{lstlisting}
+h = mra.daubechies_filter(4)
+fig, axes = plt.subplots(1, 2, figsize=(12, 3.5))
+axes[0].stem(h)
+axes[0].set_title("low-pass filter h (db4)")
+axes[1].stem(mra.quadrature_mirror(h))
+axes[1].set_title("high-pass filter g (db4)")
+for ax in axes:
+    ax.set_xlabel("index n")
+    ax.set_ylabel("coefficient")
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Dwa wykresy ,,łodyżkowe'' po 8 współczynników. Lewy: $h$ z dużymi dodatnimi wartościami na początku ($h_1\approx0{,}715$, $h_2\approx0{,}631$) i małymi, częściowo ujemnymi dalej (najbardziej ujemny $h_4\approx-0{,}187$); $\sum h=\sqrt2$. Prawy: $g$ to $h$ czytane od końca ze zmiennymi znakami, $g\approx(-0{,}011;\ -0{,}033;\ 0{,}031;\ 0{,}187;\ -0{,}028;\ -0{,}631;\ 0{,}715;\ -0{,}230)$, duże wartości na końcu, $\sum g\approx 1{,}7\cdot10^{-16}$.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego duże współczynniki $h$ są na początku filtra? (Odpowiedź: wybraliśmy pierwiastki wewnątrz koła jednostkowego, czyli filtr minimalnofazowy; wybór pierwiastków na zewnątrz dałby ten sam filtr odwrócony.)
+\end{pytanie}
+
+\subsection{Krok 5: algorytm kaskadowy}
+\begin{lstlisting}
+def cascade(
+    h: ArrayLike, iterations: int = 8
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Approximate the scaling function and the wavelet by the cascade algorithm."""
+    low = np.asarray(h, dtype=np.float64)
+    high = quadrature_mirror(low)
+    values = np.array([1.0])
+    for _ in range(iterations):
+        upsampled = np.zeros(2 * values.size - 1)
+        upsampled[::2] = values
+        values = SQRT2 * np.convolve(upsampled, low)
+    step = 2**iterations
+    # The impulse sequence approximates phi(m / step) directly; psi(m / 2 step)
+    # combines samples of phi shifted by multiples of step.
+    phi = values
+    high_upsampled = np.zeros((high.size - 1) * step + 1)
+    high_upsampled[::step] = high
+    psi = SQRT2 * np.convolve(phi, high_upsampled)
+    x_phi = np.arange(phi.size) / step
+    x_psi = np.arange(psi.size) / (2 * step)
+    return x_phi, phi, np.interp(x_phi, x_psi, psi)
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item Rozrzedzenie: tablica długości $2s-1$ z wartościami na pozycjach parzystych (\kod{upsampled[::2] = values}). Splot z filtrem długości $L$ wydłuża ciąg o $L-1$; po $J$ krokach ma on $(L-1)(2^J-1)+1$ elementów, a ostatni punkt siatki to $(L-1)(1-2^{-J})$, tuż przed końcem nośnika $L-1$.
+  \item Falka: $g$ rozrzedzony o \kod{step}$=2^J$ i splot z wartościami $\varphi$ realizuje wzór $\psi(m/2^{J+1})=\sqrt2\sum_n g_n\varphi((m-n2^J)/2^J)$. Wynik leży na dwa razy gęstszej siatce \kod{x\_psi}; \kod{np.interp} przenosi go na siatkę \kod{x\_phi}, żeby obie funkcje miały wspólną oś.
+\end{itemize}
+
+\begin{pytanie}
+Ile punktów ma \kod{phi} po 8 iteracjach dla db2 i jaki jest ostatni punkt siatki? (Odpowiedź: $3\cdot255+1=766$ punktów, ostatni $x=765/256\approx2{,}988$.)
+\end{pytanie}
+
+Notebook, funkcje $\varphi$ i $\psi$:
+\begin{lstlisting}
+fig, axes = plt.subplots(2, 4, figsize=(16, 6))
+for column, p in enumerate((1, 2, 3, 5)):
+    x, phi, psi = mra.cascade(mra.daubechies_filter(p), iterations=8)
+    axes[0, column].plot(x, phi)
+    axes[0, column].set_title(f"scaling function φ, db{p}")
+    axes[1, column].plot(x, psi)
+    axes[1, column].set_title(f"wavelet ψ, db{p}")
+for ax in axes.flat:
+    ax.set_xlabel("x")
+    ax.set_ylabel("value")
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Siatka $2\times4$. Kolumna db1: $\varphi\equiv1$ na $[0,1)$ (oś pionowa jest bardzo rozciągnięta, bo wszystkie wartości są równe 1) i funkcja Haara $\psi$: $+1$ na $[0,\frac12)$, $-1$ na $[\frac12,1)$. db2: $\varphi$ na $[0,3]$, postrzępiona, z ostrym maksimum około $1{,}36$ w $x=1$; $\psi$ od około $-1{,}36$ do $1{,}72$. db3 na $[0,5]$ i db5 na $[0,9]$: coraz gładsze krzywe, większość ,,masy'' na początku nośnika, długi zanikający ogon. Falki $\psi$ zawsze oscylują wokół zera.
+\end{oczekiwane}
+
+Notebook, zbieżność iteracji:
+\begin{lstlisting}
+plt.figure(figsize=(9, 4))
+for iterations in (1, 2, 3, 6):
+    x, phi, _ = mra.cascade(mra.daubechies_filter(2), iterations)
+    plt.plot(x, phi, "o-", markersize=3, label=f"{iterations} iterations")
+plt.xlabel("x")
+plt.ylabel("φ(x) for db2")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Cztery łamane z zaznaczonymi punktami: 1 iteracja to 4 punkty ($\sqrt2\,h\approx(0{,}683;\ 1{,}183;\ 0{,}317;\ -0{,}183)$ w $x=0;\,0{,}5;\,1;\,1{,}5$), 2 iteracje 10 punktów, 3 iteracje 22 punkty, 6 iteracji 190 punktów. Kolejne krzywe układają się coraz bliżej siebie; po 6 iteracjach widać już charakterystyczny kształt $\varphi$ db2 z maksimum w $x=1$ i minimum w $x=2$.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego po 1 iteracji wartości to po prostu $\sqrt2\,h$? (Odpowiedź: rozrzedzony impuls to nadal $[1]$, a jego splot z $h$ to $h$.)
+\end{pytanie}
+
+Notebook, całki:
+\begin{lstlisting}
+x, phi, psi = mra.cascade(mra.daubechies_filter(3), iterations=10)
+step = x[1] - x[0]
+np.sum(phi) * step, np.sum(psi) * step
+\end{lstlisting}
+\begin{oczekiwane}
+Krotka około $(1{,}000000000000001,\ 7{,}8\cdot10^{-16})$. Siatka ma krok $1/1024$ i 5116 punktów.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego pierwsza liczba jest równa 1 aż do błędu zaokrągleń, choć to tylko suma Riemanna? (Odpowiedź: każdy krok mnoży sumę ciągu przez $\sqrt2\sum h_n=2$, więc po $J$ krokach suma wynosi dokładnie $2^J$, a krok siatki to $2^{-J}$; z tego samego powodu $\sum g_n=0$ daje drugą liczbę równą zeru.)
+\end{pytanie}
+
+\subsection{Krok 6: pakiety falkowe}
+\begin{lstlisting}
+def packet_energies(
+    x: ArrayLike, wavelet: str = "db2", level: int = 3
+) -> dict[str, float]:
+    """Return the energy of every node of a wavelet packet decomposition."""
+    tree = pywt.WaveletPacket(
+        np.asarray(x, dtype=np.float64), wavelet, mode="periodization", maxlevel=level
+    )
+    return {
+        node.path: float(np.sum(np.asarray(node.data) ** 2))
+        for node in tree.get_level(level, order="freq")
+    }
+\end{lstlisting}
+Do omówienia: drzewo pakietów jest tworzone ,,leniwie'': węzły są liczone dopiero wtedy, gdy o nie poprosimy; \kod{get\_level} rozkłada drzewo do żądanego poziomu i zwraca listę węzłów. Słownik w Pythonie zachowuje kolejność wstawiania, więc \kod{energies.values()} jest w kolejności częstotliwości.
+
+Notebook:
+\begin{lstlisting}
+t = np.arange(1024) / 1024
+signal = np.sin(2 * np.pi * 32 * t) + np.sin(2 * np.pi * 288 * t)
+band = np.arange(8)
+plt.figure(figsize=(10, 4))
+for shift, name in ((-0.2, "db4"), (0.2, "db8")):
+    energies = mra.packet_energies(signal, name, 3)
+    plt.bar(band + shift, list(energies.values()), width=0.4, label=name)
+plt.xticks(band, [f"{64 * k}-{64 * (k + 1)}" for k in band])
+plt.xlabel("frequency band [Hz]")
+plt.ylabel("energy")
+plt.legend()
+plt.show()
+list(mra.packet_energies(signal, "db4", 3))
+\end{lstlisting}
+\begin{oczekiwane}
+Wykres słupkowy z parami słupków (db4 i db8) nad ośmioma pasmami \kod{0-64}, \dots, \kod{448-512}. Całkowita energia sygnału to $1024$ (każda sinusoida daje $512$); energie pasm sumują się do $1024$ dla obu falek. Wartości:
+\begin{center}\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+pasmo [Hz] & 0--64 & 64--128 & 128--192 & 192--256 & 256--320 & 320--384 & 384--448 & 448--512\\
+\midrule
+db4 & 506{,}2 & 5{,}7 & 1{,}7 & 149{,}2 & 357{,}2 & 4{,}0 & 0{,}0 & 0{,}0\\
+db8 & 511{,}7 & 0{,}3 & 0{,}1 & 112{,}1 & 399{,}7 & 0{,}2 & 0{,}0 & 0{,}0\\
+\bottomrule
+\end{tabular}
+\end{center}
+Ton 32~Hz trafia prawie w całości do pasma 0, ton 288~Hz do pasma 4, ale znaczna część jego energii przecieka do pasma 3 (192--256~Hz): około $29\%$ dla db4 i $22\%$ dla db8. Ostatnia linia wypisuje ścieżki w kolejności częstotliwościowej:
+\kod{['aaa', 'aad', 'add', 'ada', 'dda', 'ddd', 'dad', 'daa']}.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego przeciek tonu 288~Hz jest tak duży, a tonu 32~Hz mały? (Odpowiedź: oba tony leżą 32~Hz od najbliższej granicy pasma, ale dla 288~Hz jest to granica 256~Hz \emph{pierwszego} podziału, wykonanego przy próbkowaniu 1024~Hz, gdzie zbocze filtra jest najszersze w hercach. Najbliższa granica tonu 32~Hz to 64~Hz z trzeciego podziału, wykonanego przy próbkowaniu 256~Hz, gdzie to samo zbocze jest czterokrotnie węższe.)
+\end{pytanie}
+\begin{pytanie}
+Dlaczego przeciek trafia właśnie do pasma 192--256~Hz, a nie np. 320--384~Hz? (Odpowiedź: część tonu przepuszczona przez filtr dolnoprzepustowy po decymacji do $512$~Hz nie mieści się poniżej nowej częstotliwości Nyquista 256~Hz i odbija się do $512-288=224$~Hz.)
+\end{pytanie}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tu przede wszystkim: wielomiany jako tablice współczynników (\kod{np.convolve}, \kod{np.roots}), rozrzedzanie przez przypisanie do wycinka, interpolacja liniowa.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy łodyżkowe, siatka paneli $2\times4$, legenda, wykres słupkowy z własnymi etykietami osi.
+  \item[PyWavelets (\kod{import pywt})] W module: obiekt \kod{pywt.Wavelet} (filtry wzorcowe) i drzewo pakietów \kod{pywt.WaveletPacket}.
+  \item[\kod{math.comb}] Funkcja biblioteki standardowej Pythona (moduł \kod{math}).
+  \item[\kod{wavelets\_lab}] Pakiet kursu; w tym tygodniu moduł \kod{mra}.
+\end{description}
+
+\subsection{PyWavelets}
+\funkcja{pywt.Wavelet(name)}{pywt, klasa}
+Falka dyskretna o podanej nazwie (\kod{"db1"} = \kod{"haar"}, \kod{"db2"}, \dots, \kod{"db38"}; \kod{"sym4"}, \dots). Atrybuty użyte w module: \kod{rec\_lo} (filtr dolnoprzepustowy syntezy, nasze $h$ z równania skalującego), \kod{rec\_hi} (filtr górnoprzepustowy syntezy, nasze $g=(-1)^nh_{L-1-n}$). Oba są listami Pythona liczb \kod{float} długości $2p$ dla db$p$. Inne przydatne atrybuty: \kod{dec\_lo}, \kod{dec\_hi} (filtry analizy, odwrócone \kod{rec\_lo}, \kod{rec\_hi}; opisane w tygodniu 10), \kod{dec\_len} (długość filtra), \kod{vanishing\_moments\_psi} (liczba momentów zerowych, dla db$p$ równa $p$), \kod{orthogonal}. Nieznana nazwa daje \kod{ValueError}.
+
+\funkcja{pywt.Wavelet(name).wavefun(level=8)}{pywt, metoda klasy Wavelet}
+Nieużywana w notebooku; potrzebna tylko do zadania na koniec. Dla falki ortogonalnej zwraca krotkę \kod{(phi, psi, x)}: przybliżenia $\varphi$ i $\psi$ obliczone przez PyWavelets algorytmem kaskadowym o \kod{level} iteracjach oraz siatkę \kod{x} (dla db2 i \kod{level=8}: 769 punktów od 0 do 3). Pułapka: kolejność zwracanych tablic to \kod{phi, psi, x}, a nie \kod{x, phi, psi} jak w \kod{mra.cascade}.
+
+\funkcja{pywt.WaveletPacket(data, wavelet, mode="symmetric", maxlevel=None, axis=-1)}{pywt, klasa}
+Drzewo pakietów falkowych dla sygnału 1D. \kod{data}: sygnał; \kod{wavelet}: nazwa lub obiekt \kod{Wavelet}; \kod{mode}: przedłużenie na brzegach (w kursie \kod{"periodization"}, żeby węzeł poziomu $j$ miał dokładnie $N/2^j$ współczynników i żeby zachodził Parseval); \kod{maxlevel}: maksymalna głębokość drzewa (gdy \kod{None}, największy sensowny poziom dla długości sygnału i filtra). Obiekt sam jest korzeniem drzewa (węzłem o ścieżce \kod{""}, poziom 0). Węzły dzieci liczone są dopiero przy pierwszym dostępie. Węzeł można pobrać po ścieżce: \kod{tree["ad"]} to węzeł poziomu 2 (najpierw filtr dolnoprzepustowy, potem górnoprzepustowy); dla sygnału z notebooka ma 256 współczynników.
+
+\funkcja{tree.get\_level(level, order="natural", decompose=True)}{pywt, metoda WaveletPacket}
+Zwraca \emph{listę} węzłów (obiektów \kod{Node}) danego poziomu. \kod{order="natural"}: kolejność alfabetyczna ścieżek (\kod{aaa, aad, ada, add, \dots}); \kod{order="freq"}: kolejność rosnących częstotliwości (\kod{aaa, aad, add, ada, dda, ddd, dad, daa}), uwzględniająca odwracanie widma po filtrze górnoprzepustowym. \kod{decompose=True} rozkłada brakujące węzły, jeśli nie zostały jeszcze policzone. Poziom nie może przekraczać \kod{maxlevel}.
+
+\funkcja{node.path, node.data, node.level, node.node\_name}{pywt, atrybuty Node}
+\kod{path}: napis z liter \kod{a}/\kod{d} opisujący drogę od korzenia (np. \kod{"aad"}); \kod{data}: tablica współczynników węzła (dla poziomu 3 i sygnału długości 1024: 128 liczb); \kod{level}: głębokość (długość ścieżki); \kod{node\_name}: ostatnia litera ścieżki. Energia węzła to \kod{np.sum(node.data ** 2)}.
+
+\subsection{NumPy}
+\funkcja{np.zeros(n)}{NumPy}
+Tablica zer długości \kod{n}; tu: początek wielomianu \kod{poly} oraz tablice rozrzedzone w algorytmie kaskadowym.
+
+\funkcja{np.convolve(a, v)}{NumPy}
+Splot dyskretny dwóch ciągów: $(a*v)_k=\sum_j a_jv_{k-j}$, wynik długości $\text{len}(a)+\text{len}(v)-1$ (domyślny tryb \kod{"full"}). Jeśli $a$ i $v$ to współczynniki wielomianów, splot to współczynniki iloczynu. Działa także dla liczb zespolonych (\kod{taps}). W algorytmie kaskadowym: filtrowanie ciągu.
+
+\funkcja{np.pad(a, k)}{NumPy}
+Dokleja po \kod{k} zer z obu stron tablicy (domyślny tryb \kod{"constant"} z wartością 0). \kod{np.pad([1.], 1)} daje \kod{[0., 1., 0.]}.
+
+\funkcja{np.roots(p)}{NumPy}
+Pierwiastki (zespolone) wielomianu o współczynnikach \kod{p} podanych \emph{od najwyższej potęgi}. Liczone jako wartości własne macierzy towarzyszącej, więc z błędem zaokrągleń. Dla wielomianu stałego (jeden współczynnik) zwraca pustą tablicę.
+
+\funkcja{roots[np.abs(roots) < 1.0]}{indeksowanie maską logiczną}
+\kod{np.abs} liczby zespolonej to jej moduł; porównanie daje tablicę \kod{True}/\kod{False}, a indeksowanie nią wybiera elementy, dla których jest \kod{True}.
+
+\funkcja{np.real(z)}{NumPy}
+Część rzeczywista (element po elemencie).
+
+\funkcja{np.array([1.0 + 0.0j])}{NumPy}
+Tablica liczb zespolonych (\kod{complex128}); \kod{j} oznacza jednostkę urojoną w Pythonie.
+
+\funkcja{np.arange(n), (-1.0) ** np.arange(n), a[::-1]}{NumPy}
+Ciąg $0,\dots,n-1$; ciąg znaków $1,-1,1,\dots$; odwrócenie kolejności (widok, bez kopiowania). Podstawa \kod{-1.0} (a nie \kod{-1}) daje wynik \kod{float}.
+
+\funkcja{upsampled[::2] = values, high\_upsampled[::step] = high}{przypisanie do wycinka}
+Wstawia wartości co drugą (co \kod{step}) pozycję; pozostałe pozycje zostają zerami. To jest rozrzedzenie.
+
+\funkcja{np.interp(x, xp, fp)}{NumPy}
+Interpolacja liniowa: wartości w punktach \kod{x} funkcji zadanej punktami \kod{(xp, fp)}; \kod{xp} musi być rosnące. Poza zakresem \kod{xp} zwraca skrajne wartości \kod{fp}.
+
+\funkcja{np.round(a, 6)}{NumPy}
+Zaokrąglenie do 6 miejsc po przecinku (do wydruku).
+
+\funkcja{np.abs(a - b).max(), np.sum(a), a.sum(), a.size}{NumPy}
+Norma maksimum różnicy, suma elementów (\kod{np.sum(phi) * step} to suma Riemanna całki), liczba elementów.
+
+\subsection{Matplotlib}
+\funkcja{ax.stem(values)}{matplotlib.axes.Axes}
+Wykres ,,łodyżkowy'': pionowa linia z kropką na końcu w punktach $0,1,2,\dots$ oraz pozioma linia bazowa w zerze. Naturalny sposób rysowania ciągów (filtrów), których nie należy łączyć łamaną.
+
+\funkcja{plt.subplots(2, 4, figsize=(16, 6)), axes[row, column], axes.flat}{matplotlib.pyplot}
+Siatka $2\times4$ paneli; \kod{axes} to tablica 2D, panel wybieramy dwoma indeksami. \kod{axes.flat} przechodzi po wszystkich panelach jak po liście (do wspólnego podpisania osi).
+
+\funkcja{plt.plot(x, y, "o-", markersize=3, label=...), plt.legend()}{matplotlib.pyplot}
+Punkty połączone linią (\kod{"o-"}), rozmiar znacznika 3 pt; \kod{label} to opis serii, wyświetlany przez \kod{plt.legend()}.
+
+\funkcja{plt.bar(x, heights, width=0.4, label=...)}{matplotlib.pyplot}
+Słupki w położeniach liczbowych \kod{x} o szerokości \kod{width}; przesunięcie \kod{band + shift} o $\pm0{,}2$ stawia słupki dwóch falek obok siebie.
+
+\funkcja{plt.xticks(positions, labels)}{matplotlib.pyplot}
+Własne etykiety osi poziomej w podanych położeniach (tu: zakresy pasm w Hz).
+
+\funkcja{plt.figure, plt.xlabel, plt.ylabel, plt.tight\_layout, plt.show, ax.set\_title, ax.set\_xlabel, ax.set\_ylabel}{matplotlib}
+Jak w poprzednich tygodniach: figura, podpisy, odstępy, wyświetlenie.
+
+\subsection{Elementy języka Python}
+\funkcja{comb(n, k)}{math}
+Symbol Newtona $\binom nk$ jako liczba całkowita (dokładnie, bez zaokrągleń).
+
+\funkcja{\{klucz: wartość for x in sekwencja\}}{słownik składany}
+Tworzy słownik w jednej linii. Słowniki zachowują kolejność wstawiania. \kod{list(d)} to lista kluczy, \kod{d.values()} widok wartości (stąd \kod{list(energies.values())}).
+
+\funkcja{f"\{difference:.1e\}", f"db\{p\}"}{f-string}
+\kod{:.1e} to zapis wykładniczy z jedną cyfrą po przecinku (\kod{2.8e-17}). \kod{f"db\{p\}"} buduje nazwę falki.
+
+\funkcja{enumerate((1, 2, 3, 5))}{wbudowana}
+Pary (numer kolumny, $p$).
+
+\funkcja{x, phi, \_ = ...}{rozpakowanie krotki}
+Podkreślenie oznacza wynik, którego nie używamy (tu $\psi$).
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.mra} z tych zajęć}
+\funkcja{daubechies\_filter(p) -> FloatArray}{wavelets\_lab.mra}
+Filtr Daubechies z $p$ momentami zerowymi, długości $2p$, przez faktoryzację spektralną. Równy \kod{pywt.Wavelet(f"db\{p\}").rec\_lo} (różnica rzędu $10^{-15}$ dla $p\le4$). Dla $p<1$ zgłasza \kod{ValueError}. Dla dużych $p$ dokładność \kod{np.roots} spada: dla $p=10$ różnica od PyWavelets to około $9\cdot10^{-13}$, dla $p=20$ około $2{,}5\cdot10^{-6}$, a dla $p=30$ wynik jest już błędny (różnica około $0{,}39$).
+
+\funkcja{wavelet\_filters(name) -> (h, g)}{wavelets\_lab.mra (napisana w tygodniu 9)}
+Para \kod{rec\_lo}, \kod{rec\_hi} z PyWavelets jako tablice \kod{float64}. W notebooku używamy tylko \kod{[0]}, czyli $h$.
+
+\funkcja{quadrature\_mirror(h) -> FloatArray}{wavelets\_lab.mra (napisana w tygodniu 9)}
+Filtr falki $g_n=(-1)^nh_{L-1-n}$; dla filtrów PyWavelets równy \kod{rec\_hi}. Wywoływana bezpośrednio w notebooku i wewnątrz \kod{cascade}.
+
+\funkcja{cascade(h, iterations=8) -> (x, phi, psi)}{wavelets\_lab.mra}
+Algorytm kaskadowy. \kod{h}: filtr długości $L$; \kod{iterations}: liczba kroków $J$. Zwraca siatkę $x=m/2^J$, $m=0,\dots,(L-1)(2^J-1)$, wartości $\varphi$ i wartości $\psi$ na tej samej siatce. Długość wyników rośnie jak $2^J$, więc $J=20$ to już miliony punktów.
+
+\funkcja{packet\_energies(x, wavelet="db2", level=3) -> dict}{wavelets\_lab.mra}
+Słownik \kod{\{ścieżka: energia\}} węzłów poziomu \kod{level} drzewa pakietów (tryb \kod{"periodization"}), w kolejności częstotliwościowej. Energie sumują się do $\sum x_n^2$.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Wybór pierwiastków na zewnątrz koła jednostkowego (\kod{> 1}): wychodzi filtr odwrócony, różniący się od PyWavelets.
+  \item Pominięcie \kod{np.pad} (dodawanie tablic różnej długości) albo przesunięcie wyrazu w złe miejsce: \kod{ValueError} przy dodawaniu albo błędny wielomian.
+  \item Zapomnienie o czynniku $(z+1)^p$: filtr ma złą długość i nie ma momentów zerowych.
+  \item Pominięcie \kod{np.real}: wynik zespolony z zerową częścią urojoną, porównanie z PyWavelets daje ostrzeżenia lub zespolone różnice.
+  \item Brak normalizacji do $\sum h=\sqrt2$: kształt filtra dobry, skala zła; algorytm kaskadowy wtedy rozbiega się albo zanika.
+  \item Rozrzedzenie przez \kod{np.repeat} (powielanie wartości) zamiast wstawiania zer.
+  \item Pomylenie kolejności \kod{order="natural"} i \kod{order="freq"} w pakietach: słupki energii stoją nad złymi pasmami (np. ton 288~Hz pojawia się w paśmie 384--448~Hz zamiast 256--320~Hz).
+  \item Domyślny \kod{mode="symmetric"} w \kod{WaveletPacket}: węzły mają więcej współczynników (dla db4 na poziomie 3 jest ich 134 zamiast 128) i energie nie sumują się do energii sygnału (około 1056 zamiast 1024).
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Jaka jest długość filtra db$p$ i na jakim przedziale leży nośnik $\varphi$? (Odp.: $2p$; $[0,2p-1]$.)
+  \item Wyprowadź na kartce filtr db2 z wielomianu $P(y)=1+2y$. (Odp.: $h=\frac1{4\sqrt2}(1+\sqrt3,3+\sqrt3,3-\sqrt3,1-\sqrt3)$.)
+  \item Niech \kod{h = mra.daubechies\_filter(p)} oraz \kod{g = mra.quadrature\_mirror(h)}. Sprawdź numerycznie, że $\sum_nn^kg_n=0$ dla $k=0,\dots,p-1$. (Odp.: dla $p=1,\dots,4$ sumy są rzędu $10^{-12}$ lub mniej; dla $k=p$ są wyraźnie niezerowe.)
+  \item Porównaj wynik \kod{mra.cascade(h, 8)} dla \kod{h = mra.daubechies\_filter(3)} z wynikiem metody \kod{wavefun(level=8)} obiektu \kod{pywt.Wavelet("db3")} (pamiętaj o kolejności \kod{phi, psi, x} i o innej długości siatki; użyj \kod{np.interp}). (Odp.: wykresy się pokrywają; maksymalna różnica $\varphi$ jest rzędu $10^{-2}$, bo oba wyniki to przybliżenia po 8 iteracjach z nieco innym ułożeniem siatki.)
+  \item Dlaczego \kod{packet\_energies} zwraca energie sumujące się do $1024$? (Odp.: falka ortogonalna, tryb okresowy, Parseval; każda sinusoida ma energię $512$.)
+  \item Zmień w sygnale z notebooka 288~Hz na 352~Hz (środek pasma 320--384~Hz) i porównaj przeciek. Co przewidujesz? (Odp.: dla db4 w paśmie 320--384~Hz zostaje około 416 z 512, czyli $81\%$ (wobec $70\%$ dla 288~Hz), przeciek idzie głównie do 384--448~Hz (około 66) i 128--192~Hz (około 21); dla db8 zostaje około 478, czyli $93\%$. Przeciek jest mniejszy, bo najbliższa granica, 384~Hz, pochodzi z drugiego poziomu, gdzie zbocze filtra jest dwa razy węższe w hercach niż na pierwszym.)
+\end{enumerate}
+
+\end{document}

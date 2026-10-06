@@ -1,0 +1,556 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{6}{Transformata Fouriera obrazów}{wavelets\_lab.fourier (oraz images)}{notebooks/06\_fourier\_images.ipynb}
+
+\begin{document}
+\setlength{\emergencystretch}{3em}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item zna definicję dwuwymiarowej dyskretnej transformaty Fouriera (2D DFT) i wie, że liczy się ją jako DFT wszystkich wierszy, a potem wszystkich kolumn;
+  \item rozumie, co oznacza indeks częstotliwości w widmie obrazu i dlaczego widmo przesuwa się funkcją \kod{np.fft.fftshift} (częstotliwość zero na środku);
+  \item rozkłada widmo na moduł $|F|$ i fazę $\arg F$, wyświetla moduł w skali logarytmicznej $\log(1+|F|)$ i wie, dlaczego bez logarytmu nic nie widać;
+  \item potrafi wyjaśnić jasny krzyż w widmie zdjęcia (obraz traktowany jako okresowy) i szybki spadek modułu od środka na zewnątrz;
+  \item na podstawie eksperymentu z zamianą faz stwierdza, że to faza, a nie moduł, niesie strukturę obrazu;
+  \item pokazuje, że transformata Fouriera nie jest lokalna: zmiana kwadratu $10\times10$ pikseli zmienia \emph{wszystkie} współczynniki;
+  \item koduje obraz pasmowo (zostawia tylko niskie częstotliwości w kwadracie), liczy stopień kompresji, liczbę bitów na piksel i PSNR oraz rozpoznaje dwuwymiarowe zjawisko Gibbsa;
+  \item dopisuje do modułu \kod{wavelets\_lab.fourier} funkcje: \kod{magnitude\_phase}, \kod{log\_magnitude}, \kod{from\_magnitude\_phase}, \kod{lowpass\_mask}, \kod{band\_code}, \kod{compression\_stats}.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--5 min & Przypomnienie z tygodnia 5: DFT, konwencja \kod{numpy.fft}, stan modułu \kod{fourier.py}. \\
+5--25 min & Teoria: 2D DFT, rozdzielność, częstotliwości ujemne, \kod{fftshift}, moduł i faza, symetria widma obrazu rzeczywistego. \\
+25--40 min & Live coding: \kod{magnitude\_phase}, \kod{log\_magnitude}; notebook: widmo obrazu \kod{camera}, wiersz centralny widma. \\
+40--55 min & Teoria i kod: twierdzenie o przesunięciu, \kod{from\_magnitude\_phase}; notebook: zamiana faz \kod{camera} i \kod{coins}. \\
+55--65 min & Notebook: nielokalność (biały kwadrat $10\times10$), liniowość DFT, jądro Dirichleta. \\
+65--85 min & Live coding: \kod{lowpass\_mask}, \kod{band\_code}, \kod{compression\_stats}; notebook: kodowanie pasmowe, PSNR, zjawisko Gibbsa w 2D. \\
+85--90 min & Podsumowanie (motywacja falek), pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Dwuwymiarowa DFT}
+Obraz w szarościach to macierz $f[m,n]$, $m=0,\dots,M-1$ (wiersze), $n=0,\dots,N-1$ (kolumny). Jego dwuwymiarowa dyskretna transformata Fouriera to
+\[
+  F[k,l] \;=\; \sum_{m=0}^{M-1}\sum_{n=0}^{N-1} f[m,n]\, e^{-2\pi i\left(\frac{km}{M}+\frac{ln}{N}\right)},
+  \qquad k=0,\dots,M-1,\; l=0,\dots,N-1,
+\]
+a transformata odwrotna to
+\[
+  f[m,n] \;=\; \frac{1}{MN}\sum_{k=0}^{M-1}\sum_{l=0}^{N-1} F[k,l]\, e^{2\pi i\left(\frac{km}{M}+\frac{ln}{N}\right)}.
+\]
+To ta sama konwencja co w tygodniu 5 (znak minus w transformacie prostej, czynnik $1/(MN)$ w odwrotnej), czyli konwencja \kod{numpy.fft}. Wzór odwrotny mówi, że obraz jest sumą \emph{fal płaskich} $e^{2\pi i(km/M+ln/N)}$: $k$ mówi, ile okresów fali mieści się w pionie, $l$ ile w poziomie. Liczba $F[k,l]$ to amplituda i przesunięcie (faza) tej fali w obrazie.
+
+\textbf{Rozdzielność.} Ponieważ $e^{-2\pi i(km/M+ln/N)} = e^{-2\pi i km/M}\cdot e^{-2\pi i ln/N}$, sumę podwójną można liczyć w dwóch krokach: najpierw jednowymiarowa DFT każdego wiersza (suma po $n$), potem jednowymiarowa DFT każdej kolumny wyniku (suma po $m$). Dlatego \kod{np.fft.fft2} to po prostu FFT z tygodnia 5 zastosowana $M+N$ razy, a koszt to $O(MN\log(MN))$.
+
+\textbf{Współczynnik zerowy.} Dla $k=l=0$ wszystkie wykładniki są równe $1$, więc
+\[
+  F[0,0]=\sum_{m,n} f[m,n] = MN\cdot\bar f ,
+\]
+suma wszystkich pikseli. Dla obrazu \kod{camera} ($512\times512$, średnia jasność około $129{,}06$) jest to $33\,832\,495$, największa liczba w całym widmie.
+
+\subsection{Częstotliwości ujemne i \kod{fftshift}}
+Wykładnik $e^{-2\pi i km/M}$ nie zmienia się, gdy $k$ zastąpimy przez $k-M$. Indeksy $k > M/2$ opisują więc w rzeczywistości częstotliwości \emph{ujemne} $k-M$. W tablicy zwróconej przez \kod{fft2} kolejność jest ,,komputerowa'':
+\[
+  0,1,\dots,\tfrac M2-1,\; -\tfrac M2,\dots,-1 .
+\]
+Funkcja \kod{np.fft.fftshift} zamienia połówki tablicy (w obu osiach naraz), tak że kolejność staje się ,,matematyczna'': $-\frac M2,\dots,-1,0,1,\dots,\frac M2-1$. Po przesunięciu element o indeksie $j$ odpowiada częstotliwości $j-M/2$; dla obrazu $512\times512$ \textbf{indeks 256 to częstotliwość 0}. Niskie częstotliwości (powolne zmiany jasności) są na środku, wysokie (drobne szczegóły, ostre krawędzie, szum) przy brzegach. Funkcja \kod{np.fft.ifftshift} cofa to przesunięcie i trzeba jej użyć przed \kod{ifft2}.
+
+Przykład dla długości 8: \py{np.fft.fftshift(np.arange(8))} daje \kod{[4 5 6 7 0 1 2 3]}, czyli na pozycji 4 (środek) stoi element o częstotliwości 0.
+
+\subsection{Moduł i faza}
+Każda liczba zespolona to $F = |F|\,e^{i\varphi}$, gdzie $|F|$ to moduł, a $\varphi=\arg F\in(-\pi,\pi]$ to faza (\kod{np.abs}, \kod{np.angle}). Moduł mówi, \emph{ile} jest danej fali w obrazie, faza mówi, \emph{gdzie} wypadają jej grzbiety.
+
+Dla obrazu o wartościach rzeczywistych zachodzi symetria hermitowska
+\[
+  F[-k,-l] = \overline{F[k,l]},
+\]
+więc $|F|$ jest symetryczny względem środka, a faza antysymetryczna ($\varphi[-k,-l]=-\varphi[k,l]$). Na obrazku modułu widać tę symetrię ,,punktową'' względem środka. Faza w $(0,0)$ jest równa $0$, bo $F[0,0]$ jest dodatnią liczbą rzeczywistą.
+
+\subsection{Skala logarytmiczna}
+Moduł widma \kod{camera} zmienia się od około $10$ do około $3{,}4\cdot10^{7}$, czyli o ponad sześć rzędów wielkości. W skali liniowej na ekranie byłby widoczny tylko jeden jasny punkt w środku. Dlatego wyświetlamy $\log(1+|F|)$ (\kod{np.log1p}): logarytm zamienia mnożenie przez 10 na dodanie $\ln 10\approx2{,}3$, a ,,$1+$'' chroni przed $\log 0$. Dla \kod{camera} wartości $\log(1+|F|)$ leżą w przedziale od około $2{,}4$ do około $17{,}3$, co już dobrze widać w skali dopasowanej.
+
+\subsection{Skąd jasny krzyż w widmie}
+DFT ,,widzi'' obraz jako okresowy: kopie obrazu ułożone obok siebie i jedna pod drugą jak kafelki. Górny brzeg zdjęcia \kod{camera} (jasne niebo) styka się wtedy z dolnym (ciemna trawa i płaszcz), a lewy z prawym. Te sztuczne skoki to pionowe i poziome krawędzie, a ostra krawędź pionowa daje wolno malejące współczynniki wzdłuż poziomej osi częstotliwości (tak jak fala prostokątna z tygodnia 5 ma współczynniki malejące jak $1/n$). Stąd jasna pozioma i pionowa linia przez środek widma. Z tego samego powodu prawdziwe proste krawędzie w obrazie (np. nogi statywu) dają w widmie jasne linie przez środek, prostopadłe do tych krawędzi; w notebooku widać kilka takich ukośnych linii.
+
+\subsection{Twierdzenie o przesunięciu: dlaczego faza niesie strukturę}
+Przesuńmy obraz cyklicznie o $(m_0,n_0)$: $g[m,n]=f[m-m_0,n-n_0]$ (indeksy modulo $M$, $N$). Podstawiając do definicji,
+\[
+  G[k,l] = e^{-2\pi i\left(\frac{km_0}{M}+\frac{ln_0}{N}\right)}\,F[k,l],
+  \qquad\text{więc}\qquad |G[k,l]|=|F[k,l]| .
+\]
+Moduł w ogóle nie wie, \emph{gdzie} są obiekty w obrazie; informacja o położeniu jest w całości w fazie. Ponadto moduły widm różnych fotografii są do siebie podobne: duże w środku i malejące mniej więcej potęgowo na zewnątrz. Dlatego w eksperymencie z notebooka obraz zbudowany z modułu \kod{coins} i fazy \kod{camera} wygląda jak \kod{camera} (i odwrotnie). Odwracanie widma ,,pomieszanego'' nie daje już obrazu o jasnościach w $[0,255]$ (wartości wychodzą ujemne i większe od 255), więc wyświetla się go w skali dopasowanej.
+
+\subsection{Liniowość i nielokalność}
+DFT jest liniowa: $\mathcal F(f+g)=\mathcal F f+\mathcal F g$. Jeżeli zmienimy obraz na małym kwadracie, to różnica widm jest widmem samej zmiany $g=\text{changed}-\text{camera}$, która jest niezerowa tylko na kwadracie $10\times10$. Tymczasem każdy współczynnik $G[k,l]$ to suma po \emph{wszystkich} pikselach, więc ,,widzi'' ten kwadrat niezależnie od $(k,l)$. Dla prostego modelu, w którym zmiana jest stała na kwadracie, $|G|$ jest iloczynem dwóch jąder Dirichleta
+\[
+  |G[k,l]| = c\,\left|\frac{\sin(10\pi k/512)}{\sin(\pi k/512)}\right|\cdot\left|\frac{\sin(10\pi l/512)}{\sin(\pi l/512)}\right| ,
+\]
+które zerują się tylko dla $k$ lub $l$ będących wielokrotnościami $512/10=51{,}2$, czyli nigdy dla całkowitego $k\neq0$. Na rysunku różnicy widm widać właśnie siatkę ,,płatków'' szerokości około 51 indeksów. Wniosek z notebooka: zmiana $0{,}04\%$ pikseli zmienia praktycznie $100\%$ współczynników Fouriera. Współczynnik falkowy (od tygodnia 8) widzi tylko mały fragment obrazu i tej wady nie ma.
+
+\subsection{Kodowanie pasmowe, stopień kompresji, bpp i PSNR}
+Ponieważ prawie cała energia zdjęcia siedzi w niskich częstotliwościach, można zapamiętać tylko współczynniki z małego kwadratu wokół środka przesuniętego widma, a resztę wyzerować. Maska \kod{lowpass\_mask(shape, h)} zostawia indeksy od $c-h$ do $c+h-1$ w każdej osi ($c$ to środek), czyli kwadrat o boku $2h$. Ułamek zachowanych współczynników to
+\[
+  p = \frac{(2h)^2}{512^2}:\qquad h=16:\ p=\tfrac{1}{256}\approx0{,}39\%,\quad h=56:\ p\approx4{,}79\%,\quad h=128:\ p=25\%.
+\]
+Jeżeli każdy zachowany współczynnik kosztuje tyle co jeden piksel oryginału (8 bitów), to
+\[
+  \text{stopień kompresji} = \frac1p,\qquad \text{bpp (bity na piksel)} = 8p .
+\]
+Jakość mierzymy przez PSNR (\emph{peak signal-to-noise ratio}):
+\[
+  \mathrm{MSE}=\frac1{MN}\sum_{m,n}\big(\tilde f[m,n]-f[m,n]\big)^2,\qquad
+  \mathrm{PSNR}=10\log_{10}\frac{255^2}{\mathrm{MSE}}\ \text{[dB]} .
+\]
+Większy PSNR to lepsza rekonstrukcja; o $10$ dB więcej oznacza dziesięciokrotnie mniejszy błąd średniokwadratowy.
+
+Obcięcie widma ostrym kwadratem to dwuwymiarowa wersja sumy częściowej szeregu Fouriera z tygodnia 5. Przy krawędziach obrazu pojawiają się więc oscylacje (,,dzwonienie'', \emph{ringing}): \textbf{zjawisko Gibbsa w 2D}. Rekonstrukcja nie mieści się też w $[0,255]$ (np. dla $h=56$ wartości od około $-20$ do około $284$); w skali stałej \kod{show\_image} wartości spoza zakresu wyglądają po prostu jak czerń lub biel.
+
+\begin{uwaga}[: maska nie jest symetryczna]
+Kwadrat z \kod{lowpass\_mask} obejmuje częstotliwości od $-h$ do $h-1$, a nie od $-h$ do $h$. Zachowany zbiór nie spełnia więc symetrii $F[-k,-l]=\overline{F[k,l]}$ i \kod{np.fft.ifft2} zwraca liczby o niezerowej części urojonej (sprawdzone: do około $9{,}5$ poziomu jasności dla $h=16$, $4{,}9$ dla $h=56$, $2{,}4$ dla $h=128$). Funkcja \kod{band\_code} bierze \kod{.real}, co odpowiada zachowaniu ,,symetrycznej części'' maski: częstotliwości z pełną parą $\pm$ mają wagę 1, a skrajne częstotliwości $-h$ wagę $1/2$. Dla wniosków z notebooka nie ma to znaczenia, ale dociekliwi studenci mogą o to zapytać.
+\end{uwaga}
+
+\begin{zycie}[: rezonans magnetyczny i ,,artefakt Gibbsa'']
+Skaner MRI nie robi zdjęcia piksel po pikselu, tylko mierzy bezpośrednio współczynniki dwuwymiarowej transformaty Fouriera obrazu przekroju (tak zwaną przestrzeń $k$). Szybkie badanie o niskiej rozdzielczości mierzy tylko środkowy prostokąt tych współczynników, a resztę traktuje jak zera, czyli robi dokładnie to, co \kod{band\_code}. Radiolodzy znają skutek: obraz jest rozmyty, a przy ostrych granicach tkanek widać równoległe prążki, nazywane w medycynie artefaktem Gibbsa lub artefaktem obcięcia. To te same oscylacje, które widać na środkowym panelu ostatniej komórki notebooka.
+\end{zycie}
+
+\begin{zycie}[: zdjęcie jako tapeta ,,sąsiadująco'']
+Gdy ustawimy zdjęcie jako tapetę pulpitu w trybie ,,sąsiadująco'' (kafelki), na granicach kafelków widać ostre szwy: niebo z góry zdjęcia styka się z trawą z dołu. Dokładnie tak DFT widzi obraz \kod{camera}, i te szwy są źródłem jasnego krzyża w środku widma z pierwszej komórki.
+\end{zycie}
+
+\begin{zycie}[: drgnięcie ręki przy robieniu zdjęcia]
+Jeżeli zrobimy dwa zdjęcia tej samej sceny, a ręka drgnie i kadr przesunie się o kilka pikseli, to moduły widm obu zdjęć będą prawie takie same (dla przesunięcia cyklicznego: identyczne), a różnić się będą fazy. Informacja ,,gdzie co jest'' siedzi w fazie, co dokładnie pokazuje eksperyment z zamianą faz.
+\end{zycie}
+
+\begin{zycie}[: pyłek na matrycy]
+Pyłek na matrycy aparatu albo zabrudzenie szyby skanera psuje mały fragment obrazu, tak jak biały kwadrat $10\times10$ w notebooku. Gdyby zdjęcie było zapisane jako współczynniki Fouriera, ta drobna, lokalna wada zmieniłaby każdy zapisany współczynnik; poprawienie jej wymagałoby zmiany wszystkich liczb w pliku.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 0: stan modułu \kod{fourier.py} (napisane w tygodniu 5)}
+Moduł \kod{src/wavelets\_lab/fourier.py} istnieje od tygodnia 5. Ma nagłówek
+\begin{lstlisting}
+"""Fourier series, discrete Fourier transforms and Fourier coding of images."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+FloatArray = NDArray[np.float64]
+ComplexArray = NDArray[np.complex128]
+\end{lstlisting}
+i funkcje \kod{square\_wave}, \kod{fourier\_coefficients}, \kod{fourier\_partial\_sum}, \kod{dft}, \kod{idft}, \kod{fft\_radix2}, \kod{dct2} (napisane w tygodniu 5). Żadna z nich nie jest wywoływana w notebooku tygodnia 6; dziś dopisujemy na końcu pliku funkcje dla obrazów i korzystamy z gotowej, szybkiej \kod{np.fft.fft2}. Z modułu \kod{images} (napisanego w tygodniu 1) używamy \kod{load\_test\_image} i \kod{show\_image}.
+
+Do omówienia: przypominamy konwencję DFT z docstringu modułu, $X[k]=\sum_n x[n]e^{-2\pi ikn/N}$, i to, że \kod{fft2} używa jej w każdej osi.
+
+\subsection{Krok 1: moduł i faza \kod{magnitude\_phase}, \kod{log\_magnitude}}
+\begin{lstlisting}
+def magnitude_phase(image: ArrayLike) -> tuple[FloatArray, FloatArray]:
+    """Return the centred magnitude and phase of the 2D DFT of an image."""
+    spectrum = np.fft.fftshift(np.fft.fft2(np.asarray(image, dtype=np.float64)))
+    return np.abs(spectrum), np.angle(spectrum)
+
+
+def log_magnitude(magnitude: ArrayLike) -> FloatArray:
+    """Compress a magnitude spectrum for display with ``log(1 + |F|)``."""
+    return np.log1p(np.asarray(magnitude, dtype=np.float64))
+\end{lstlisting}
+Do omówienia: kolejność wywołań jest ważna: najpierw \kod{fft2}, potem \kod{fftshift} (przesuwamy widmo, nie obraz). Funkcja zwraca \emph{krotkę} dwóch tablic, którą w notebooku rozpakowujemy: \py{magnitude, phase = ...}. Typ zwracany \kod{tuple[FloatArray, FloatArray]}: \kod{np.abs} i \kod{np.angle} zamieniają tablicę zespoloną na rzeczywistą. \kod{np.log1p(x)} to $\log(1+x)$, liczony dokładnie także dla małych $x$.
+
+\begin{pytanie}
+Ile wynosi \kod{magnitude[256, 256]} dla obrazu \kod{camera} i dlaczego? (Odpowiedź: $33\,832\,495$, czyli suma wszystkich pikseli $=512^2\cdot\bar f$; po \kod{fftshift} częstotliwość zero leży w $[256,256]$. Faza w tym punkcie to $0$.)
+\end{pytanie}
+
+\subsection{Krok 2: notebook, widmo obrazu \kod{camera}}
+Pierwsza komórka:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import fourier, images
+\end{lstlisting}
+Transformata i trzy panele:
+\begin{lstlisting}
+camera = images.load_test_image("camera")
+magnitude, phase = fourier.magnitude_phase(camera)
+labels = {"xlabel": "horizontal frequency index", "ylabel": "vertical frequency index"}
+fig, axes = plt.subplots(1, 3, figsize=(16, 5))
+images.show_image(camera, "image", ax=axes[0])
+images.show_image(
+    fourier.log_magnitude(magnitude), "log(1 + |F|)", ax=axes[1], scaled=True, **labels
+)
+images.show_image(phase, "phase angle(F)", ax=axes[2], scaled=True, **labels)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{show\_image} domyślnie podpisuje osie w pikselach. Dla widm osie to indeksy częstotliwości, więc przekazujemy własne podpisy przez słownik \kod{labels} rozpakowany operatorem \kod{**} (to samo co napisanie \kod{xlabel=..., ylabel=...}). Widma wyświetlamy z \kod{scaled=True}, bo nie są jasnościami z $[0,255]$ (dla fazy zakres to $(-\pi,\pi]$).
+
+\begin{oczekiwane}
+Lewy panel: zdjęcie fotografa. Środkowy: $\log(1+|F|)$, najjaśniejszy w środku (indeks 256 w obu osiach), ciemniejący ku brzegom; wyraźna jasna linia pozioma i pionowa przez środek (skoki na brzegach okresowo przedłużonego obrazu) oraz kilka ukośnych jasnych linii przez środek (od prostych krawędzi w obrazie, np. nóg statywu). Obraz modułu jest symetryczny względem środka. Prawy panel: faza wygląda jak szum, bez rozpoznawalnej struktury (również z delikatnym krzyżem przez środek). Sprawdzone wartości: $\log(1+|F|)$ od około $2{,}4$ do około $17{,}3$.
+\end{oczekiwane}
+
+\begin{pytanie}
+Dlaczego obraz modułu jest symetryczny względem środka, a faza nie? (Odpowiedź: obraz jest rzeczywisty, więc $F[-k,-l]=\overline{F[k,l]}$: moduły są równe, fazy przeciwne.)
+\end{pytanie}
+
+\subsection{Krok 3: jak szybko maleje widmo}
+\begin{lstlisting}
+centre = magnitude.shape[0] // 2
+frequencies = np.arange(magnitude.shape[1]) - magnitude.shape[1] // 2
+plt.figure(figsize=(9, 3))
+plt.semilogy(frequencies, magnitude[centre])
+plt.xlabel("horizontal frequency index")
+plt.ylabel("|F| (log scale)")
+plt.title("central row of the spectrum")
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{magnitude[centre]} to wiersz 256 przesuniętego widma, czyli współczynniki $F[0,l]$ o zerowej częstotliwości pionowej. Oś pozioma to częstotliwości $-256,\dots,255$ (dzięki odjęciu $256$ od indeksu). \kod{plt.semilogy} rysuje oś pionową w skali logarytmicznej, bez niej wykres byłby jedną szpilką.
+
+\begin{oczekiwane}
+Ostry szczyt w zerze o wysokości około $3{,}4\cdot10^{7}$, wykres symetryczny względem zera, spadek o ponad trzy rzędy wielkości: przy brzegach wartości rzędu $10^{4}$ (najmniejsze około $2{,}5\cdot10^{3}$). Już współczynniki $l=\pm1$ są około pięć razy mniejsze od $F[0,0]$ (około $6{,}4\cdot10^{6}$). Wniosek z notebooka: większość informacji siedzi w niewielu współczynnikach niskich częstotliwości, co umożliwia kompresję transformatową.
+\end{oczekiwane}
+
+\subsection{Krok 4: powrót z modułu i fazy \kod{from\_magnitude\_phase}}
+\begin{lstlisting}
+def from_magnitude_phase(magnitude: ArrayLike, phase: ArrayLike) -> FloatArray:
+    """Rebuild an image from a centred magnitude and phase."""
+    spectrum = np.asarray(magnitude) * np.exp(1j * np.asarray(phase))
+    return np.asarray(np.fft.ifft2(np.fft.ifftshift(spectrum)).real)
+\end{lstlisting}
+Do omówienia: $|F|e^{i\varphi}$ odtwarza liczbę zespoloną ($1j$ to jednostka urojona w Pythonie). Przed \kod{ifft2} trzeba cofnąć centrowanie przez \kod{ifftshift}. Dla prawdziwej pary (moduł i faza tego samego obrazu) część urojona wyniku to tylko błędy zaokrągleń; dla pary ,,pomieszanej'' widmo nie musi być hermitowskie i część urojoną świadomie odrzucamy przez \kod{.real}.
+
+\begin{pytanie}
+Co da \py{fourier.from_magnitude_phase(*fourier.magnitude_phase(x))}? (Odpowiedź: obraz \kod{x} z błędem zaokrągleń; dla \kod{camera[::2, ::2]} sprawdzona różnica to około $9\cdot10^{-14}$.)
+\end{pytanie}
+
+\subsection{Krok 5: notebook, faza niesie strukturę}
+\begin{lstlisting}
+camera_small = camera[::2, ::2]
+coins = images.load_test_image("coins")[:256, :256]
+mag_a, phase_a = fourier.magnitude_phase(camera_small)
+mag_b, phase_b = fourier.magnitude_phase(coins)
+fig, axes = plt.subplots(1, 4, figsize=(20, 5))
+images.show_image(camera_small, "camera", ax=axes[0])
+images.show_image(coins, "coins", ax=axes[1])
+images.show_image(
+    fourier.from_magnitude_phase(mag_b, phase_a),
+    "|coins|, phase of camera",
+    ax=axes[2],
+    scaled=True,
+)
+images.show_image(
+    fourier.from_magnitude_phase(mag_a, phase_b),
+    "|camera|, phase of coins",
+    ax=axes[3],
+    scaled=True,
+)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: oba obrazy muszą mieć ten sam kształt, żeby można było mieszać ich widma. \kod{camera[::2, ::2]} bierze co drugi wiersz i co drugą kolumnę ($512\to256$); oryginalny obraz \kod{coins} ma kształt $303\times384$, więc wycinamy lewy górny róg $256\times256$. Obrazy mieszane wyświetlamy w skali dopasowanej, bo ich wartości wychodzą poza $[0,255]$ (sprawdzone: mniej więcej od $-96$ do $348$ i od $-92$ do $395$).
+
+\begin{oczekiwane}
+Trzeci panel (moduł \kod{coins}, faza \kod{camera}) wyraźnie pokazuje fotografa ze statywem, tylko zaszumionego i z plamami. Czwarty panel (moduł \kod{camera}, faza \kod{coins}) pokazuje rzędy monet z ich krawędziami. Każdy obraz mieszany przypomina ten, którego \textbf{fazę} wykorzystano. (Dla ilościowo nastawionych: współczynnik korelacji trzeciego panelu z \kod{camera} wynosi około $0{,}63$, a z \kod{coins} tylko około $0{,}08$.)
+\end{oczekiwane}
+
+\begin{pytanie}
+Co się stanie z $|F|$, gdy obraz przesuniemy cyklicznie, np. \py{np.roll(camera, 50, axis=1)}? (Odpowiedź: nic, moduł się nie zmieni; zmieni się tylko faza, o $-2\pi\cdot 50\,l/512$. Moduł nie zawiera informacji o położeniu.)
+\end{pytanie}
+
+\subsection{Krok 6: notebook, nielokalność transformaty Fouriera}
+\begin{lstlisting}
+changed = camera.copy()
+changed[100:110, 240:250] = 255.0
+difference = np.abs(np.fft.fftshift(np.fft.fft2(changed) - np.fft.fft2(camera)))
+fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+images.show_image(changed, "modified image (white square)", ax=axes[0])
+images.show_image(
+    fourier.log_magnitude(difference),
+    "log(1 + |difference of spectra|)",
+    ax=axes[1],
+    scaled=True,
+    **labels,
+)
+plt.tight_layout()
+plt.show()
+np.count_nonzero(difference > 1e-6) / difference.size
+\end{lstlisting}
+Do omówienia: \kod{camera.copy()} jest konieczne; samo \py{changed = camera} dałoby drugą nazwę \emph{tej samej} tablicy i zepsulibyśmy oryginał. Wycinek \kod{[100:110, 240:250]} to wiersze 100--109 i kolumny 240--249, czyli $100$ pikseli z $512^2=262\,144$ ($\approx0{,}04\%$). Wyrażenie \kod{difference > 1e-6} daje tablicę logiczną, \kod{np.count\_nonzero} liczy wartości \kod{True}; próg $10^{-6}$ odróżnia prawdziwą zmianę od błędu zaokrągleń.
+
+\begin{oczekiwane}
+Lewy panel: zdjęcie z małym białym kwadratem przy głowie fotografa (w okolicy wiersza 100, kolumny 240). Prawy panel: różnica widm rozlana na \emph{całą} płaszczyznę częstotliwości, jako regularna siatka jasnych ,,płatków'' (około 10 w każdym kierunku, szerokości około 51 indeksów), najjaśniejsza w środku. Ostatnia linia komórki wypisuje \kod{np.float64(1.0)}: zmieniło się $100\%$ współczynników. Największa zmiana to $22\,675$ w $F[0,0]$ (o tyle wzrosła suma pikseli), najmniejsza około $0{,}2$, więc dużo powyżej progu.
+\end{oczekiwane}
+
+\begin{pytanie}
+Dlaczego ,,płatki'' mają szerokość około 51? (Odpowiedź: zmiana jest skupiona na 10 kolejnych indeksach; DFT takiego ,,okienka'' to jądro Dirichleta $\sin(10\pi k/512)/\sin(\pi k/512)$, które ma minima co $512/10=51{,}2$ indeksu. Bo $51{,}2$ nie jest liczbą całkowitą, zera nie trafiają w siatkę i żaden współczynnik nie jest dokładnie zerem.)
+\end{pytanie}
+
+\subsection{Krok 7: kodowanie pasmowe w module}
+\begin{lstlisting}
+def lowpass_mask(shape: tuple[int, int], half_width: int) -> NDArray[np.bool_]:
+    """Square low-pass mask for a centred spectrum."""
+    mask = np.zeros(shape, dtype=bool)
+    centre = (shape[0] // 2, shape[1] // 2)
+    mask[
+        centre[0] - half_width : centre[0] + half_width,
+        centre[1] - half_width : centre[1] + half_width,
+    ] = True
+    return mask
+
+
+def band_code(image: ArrayLike, half_width: int) -> tuple[FloatArray, float]:
+    """Keep only low frequencies of an image and reconstruct it."""
+    array = np.asarray(image, dtype=np.float64)
+    spectrum = np.fft.fftshift(np.fft.fft2(array))
+    mask = lowpass_mask(array.shape, half_width)
+    reconstruction = np.fft.ifft2(np.fft.ifftshift(spectrum * mask)).real
+    return np.asarray(reconstruction), float(mask.mean())
+
+
+def compression_stats(
+    kept_fraction: float, bits_per_pixel: float = 8.0
+) -> dict[str, float]:
+    """Summarize the compression achieved by keeping a fraction of coefficients."""
+    if not 0.0 < kept_fraction <= 1.0:
+        raise ValueError("kept_fraction must be in (0, 1]")
+    return {
+        "ratio": 1.0 / kept_fraction,
+        "bpp": bits_per_pixel * kept_fraction,
+    }
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item W \kod{lowpass\_mask} wycinek \kod{a : b} obejmuje indeksy od $a$ do $b-1$, więc kwadrat ma bok $2h$ (dla \kod{shape=(8, 8)}, \kod{half\_width=2} są to wiersze i kolumny $2,3,4,5$; środek to $4$). Dla $512\times512$ i $h=56$ maska ma $112^2=12\,544$ wartości \kod{True} w wierszach i kolumnach $200$--$311$.
+  \item \kod{spectrum * mask}: mnożenie liczby przez \kod{True}/\kod{False} działa jak mnożenie przez $1$/$0$.
+  \item \kod{mask.mean()} to średnia tablicy logicznej, czyli ułamek wartości \kod{True}; \kod{float(...)} zamienia skalar NumPy na zwykłą liczbę Pythona.
+  \item \kod{compression\_stats} zwraca słownik; warunek \py{0.0 < kept_fraction <= 1.0} to w Pythonie łańcuch porównań (oba muszą być prawdziwe). Dla $0$ funkcja zgłasza \kod{ValueError("kept\_fraction must be in (0, 1]")}.
+\end{itemize}
+
+\subsection{Krok 8: notebook, kodowanie pasmowe obrazu \kod{camera}}
+\begin{lstlisting}
+fig, axes = plt.subplots(1, 3, figsize=(16, 5.5))
+for ax, half_width in zip(axes, (16, 56, 128), strict=True):
+    reconstruction, kept = fourier.band_code(camera, half_width)
+    stats = fourier.compression_stats(kept)
+    psnr = 10 * np.log10(255**2 / np.mean((reconstruction - camera) ** 2))
+    title = f"kept {kept:.2%}, ratio {stats['ratio']:.1f}\n"
+    title += f"{stats['bpp']:.2f} bpp, PSNR {psnr:.1f} dB"
+    images.show_image(reconstruction, title, ax=ax)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{zip(axes, (16, 56, 128), strict=True)} łączy w pary panele i szerokości (\kod{strict=True} zgłosi błąd, gdyby długości były różne). Format \kod{:.2\%} mnoży przez 100 i dopisuje znak procentu, \kod{:.1f} to jedna cyfra po przecinku, \verb|\n| to nowa linia w tytule. PSNR liczymy wprost z definicji.
+
+\begin{oczekiwane}
+Sprawdzone tytuły paneli:
+\begin{center}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+\kod{half\_width} & zachowane & stopień kompresji & bpp & PSNR \\
+\midrule
+16 & 0,39\% & 256,0 & 0,03 & 21,3 dB \\
+56 & 4,79\% & 20,9 & 0,38 & 25,8 dB \\
+128 & 25,00\% & 4,0 & 2,00 & 30,5 dB \\
+\bottomrule
+\end{tabular}
+\end{center}
+Lewy obraz jest bardzo rozmyty, widać tylko sylwetkę fotografa i wyraźne fale (dzwonienie) wokół krawędzi. Środkowy (przykład z notatek do wykładu: około 4,8\% współczynników, stopień kompresji około 21, 0,38 bpp) jest rozsądny, ale przy krawędziach płaszcza i nieba widać oscylacje: zjawisko Gibbsa w 2D. Prawy jest dobry, z ledwo widocznym dzwonieniem.
+\end{oczekiwane}
+
+\begin{pytanie}
+Jaki procent \emph{energii} $\sum|F|^2$ niesie 0,39\% zachowanych współczynników przy $h=16$? (Odpowiedź, z tożsamości Parsevala i sprawdzenia numerycznego: około $97{,}8\%$ z $F[0,0]$, około $90{,}9\%$ energii bez składowej stałej. Mimo to PSNR to tylko 21,3 dB: brakująca energia to właśnie krawędzie i szczegóły, na które oko jest wrażliwe.)
+\end{pytanie}
+
+\begin{pytanie}
+Dlaczego nie da się usunąć oscylacji przez wzięcie większego kwadratu? (Odpowiedź: to zjawisko Gibbsa; przy większym $h$ oscylacje stają się węższe i mniej widoczne, ale przeskok przy krawędzi nie znika, tak jak w tygodniu 5 dla fali prostokątnej.)
+\end{pytanie}
+
+\subsection{Krok 9: podsumowanie}
+Zbieramy wnioski notebooka: (1) energia zdjęcia jest skupiona w niskich częstotliwościach, (2) strukturę niesie faza, (3) DFT nie jest lokalna, (4) ostre obcięcie widma daje dzwonienie przy krawędziach. Punkty (3) i (4) to motywacja falek: chcemy bazy, której elementy są zlokalizowane i w położeniu, i w częstotliwości.
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice \kod{ndarray} i operacje na nich (opisane w tygodniu 1). Dziś najważniejszy jest podmoduł \kod{numpy.fft} z dyskretną transformatą Fouriera w jednym i wielu wymiarach.
+  \item[\kod{numpy.fft}] Podmoduł NumPy z szybką transformatą Fouriera: \kod{fft}, \kod{ifft} (1D), \kod{fft2}, \kod{ifft2} (2D), \kod{fftshift}, \kod{ifftshift}. Konwencja: znak minus w transformacie prostej, czynnik $1/N$ w odwrotnej (norma \kod{"backward"}, domyślna).
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy (opisane w tygodniu 1); dziś dodatkowo oś logarytmiczna \kod{semilogy}.
+  \item[scikit-image (\kod{skimage.data})] Obrazy testowe; dziś \kod{camera} ($512\times512$) i \kod{coins} ($303\times384$, monety na ciemnym tle), oba w szarościach, \kod{uint8}.
+  \item[\kod{wavelets\_lab.fourier}] Moduł kursu z tygodni 5 i 6. Dziś dopisujemy funkcje 2D; funkcje 1D z tygodnia 5 nie są używane.
+  \item[\kod{wavelets\_lab.images}] Moduł z tygodni 1--2; dziś tylko wczytywanie i wyświetlanie obrazów.
+\end{description}
+
+\subsection{Transformata Fouriera w NumPy}
+\funkcja{np.fft.fft2(a, s=None, axes=(-2, -1), norm=None)}{numpy.fft}
+Dwuwymiarowa DFT tablicy \kod{a} po dwóch ostatnich osiach: $F[k,l]=\sum_{m,n}a[m,n]e^{-2\pi i(km/M+ln/N)}$. Wynik jest zawsze tablicą zespoloną \kod{complex128} o kształcie wejścia (dla wejścia rzeczywistego też). Liczona algorytmem FFT jako 1D FFT wszystkich wierszy, potem wszystkich kolumn, w czasie $O(MN\log(MN))$; działa dla dowolnych rozmiarów, nie tylko potęg dwójki. Parametr \kod{s} pozwala uzupełnić zerami lub obciąć do innego rozmiaru, \kod{norm="ortho"} dzieli wynik przez $\sqrt{MN}$ (w kursie nie używamy). Pułapka: częstotliwość zero jest w rogu \kod{[0, 0]}, a nie w środku.
+
+\funkcja{np.fft.ifft2(F, s=None, axes=(-2, -1), norm=None)}{numpy.fft}
+Odwrotna 2D DFT: $f[m,n]=\frac{1}{MN}\sum_{k,l}F[k,l]e^{2\pi i(km/M+ln/N)}$. Zwraca tablicę zespoloną, nawet jeśli wynik ,,powinien'' być rzeczywisty; dlatego bierzemy \kod{.real}. Oczekuje widma w kolejności \emph{nieprzesuniętej}, więc przesunięte widmo trzeba najpierw potraktować \kod{ifftshift}.
+
+\funkcja{np.fft.fftshift(x, axes=None)}{numpy.fft}
+Przestawia połówki tablicy tak, żeby element o częstotliwości zero trafił do środka; domyślnie robi to we wszystkich osiach. Dla długości parzystej $N$ indeks $0$ przechodzi na $N/2$ (dla $512$: na $256$), a indeks $N/2$ (częstotliwość $-N/2$) na $0$. Nie zmienia wartości, tylko ich położenie; to czysto ,,kosmetyczna'' operacja dla wyświetlania i dla wygodnego zapisu masek.
+
+\funkcja{np.fft.ifftshift(x, axes=None)}{numpy.fft}
+Odwrotność \kod{fftshift}. Dla długości parzystych obie funkcje działają identycznie, dla nieparzystych różnią się o jeden element; dlatego zawsze używamy pary \kod{fftshift}/\kod{ifftshift}, a nie dwa razy \kod{fftshift}.
+
+\funkcja{np.fft.fft(x), np.fft.ifft(X)}{numpy.fft (przypomnienie z tygodnia 5)}
+Jednowymiarowa DFT i jej odwrotność; \kod{fft2} to ich złożenie w dwóch osiach.
+
+\subsection{Liczby zespolone i funkcje elementarne w NumPy}
+\funkcja{np.abs(z)}{NumPy}
+Dla tablicy zespolonej moduł $|z|=\sqrt{(\mathrm{Re}\,z)^2+(\mathrm{Im}\,z)^2}$ element po elemencie, wynik rzeczywisty (\kod{float64}). Dla rzeczywistej: wartość bezwzględna.
+
+\funkcja{np.angle(z, deg=False)}{NumPy}
+Argument (faza) liczby zespolonej w radianach, w przedziale $(-\pi,\pi]$ (liczony przez \kod{arctan2(Im z, Re z)}). Z \kod{deg=True} w stopniach. Dla liczby rzeczywistej dodatniej daje $0$, dla ujemnej $\pi$. Pułapka: dla bardzo małych współczynników faza jest numerycznie przypadkowa.
+
+\funkcja{np.exp(z)}{NumPy}
+Funkcja wykładnicza element po elemencie, także dla argumentów zespolonych: \kod{np.exp(1j * phi)} to $\cos\varphi+i\sin\varphi$ (wzór Eulera), liczba o module 1 i argumencie $\varphi$.
+
+\funkcja{1j}{literał Pythona}
+Jednostka urojona $i$. \kod{1j * phase} zamienia tablicę rzeczywistą na zespoloną. Uwaga: samo \kod{j} to zwykła nazwa zmiennej, a nie liczba urojona.
+
+\funkcja{z.real, z.imag}{atrybuty ndarray}
+Część rzeczywista i urojona tablicy zespolonej (jako tablice \kod{float64}, będące widokami na dane). \kod{.real} na końcu \kod{ifft2(...)} odrzuca część urojoną, która dla widma hermitowskiego jest tylko szumem zaokrągleń.
+
+\funkcja{np.log1p(x)}{NumPy}
+$\log(1+x)$ (logarytm naturalny) element po elemencie, dokładny także dla bardzo małych $x$, gdzie $1+x$ zaokrąglone do \kod{float} straciłoby cyfry. Dla $x=0$ daje $0$, więc nie ma problemu z $\log 0$.
+
+\funkcja{np.log10(x)}{NumPy}
+Logarytm dziesiętny; używany we wzorze na PSNR w decybelach.
+
+\funkcja{np.mean(a), a.mean()}{NumPy}
+Średnia arytmetyczna wszystkich elementów (lub wzdłuż osi \kod{axis}). Dla tablicy logicznej \kod{True} liczy się jako 1, więc \kod{mask.mean()} to ułamek wartości \kod{True}. W notebooku \kod{np.mean((reconstruction - camera) ** 2)} to błąd średniokwadratowy MSE.
+
+\funkcja{np.zeros(shape, dtype=float)}{NumPy}
+Nowa tablica zer o kształcie \kod{shape}; z \kod{dtype=bool} tablica wartości \kod{False}. Początek każdej maski.
+
+\funkcja{np.count\_nonzero(a)}{NumPy}
+Liczba niezerowych elementów; dla tablicy logicznej liczba wartości \kod{True}. Zwraca liczbę całkowitą. Dzielona przez \kod{a.size} daje ułamek.
+
+\funkcja{np.arange(n)}{NumPy}
+Tablica $0,1,\dots,n-1$; \kod{np.arange(512) - 256} to etykiety częstotliwości $-256,\dots,255$.
+
+\funkcja{a.copy()}{metoda ndarray}
+Niezależna kopia danych. Bez niej przypisanie \kod{changed = camera} i zmiana \kod{changed} zmieniłyby też \kod{camera}.
+
+\funkcja{a[::2, ::2], a[:256, :256], a[100:110, 240:250]}{indeksowanie ndarray}
+Wycinki z krokiem: \kod{start:stop:krok}, \kod{stop} nie jest wliczany. \kod{::2} to co drugi element (podpróbkowanie $512\to256$), \kod{:256} to pierwsze 256 elementów. Przypisanie do wycinka (\kod{changed[100:110, 240:250] = 255.0}) zmienia oryginalną tablicę, bo wycinek jest widokiem. Indeks jednej liczby (\kod{magnitude[centre]}) wybiera cały wiersz.
+
+\funkcja{a > 1e-6}{porównanie element po elemencie}
+Daje tablicę logiczną tego samego kształtu. \kod{1e-6} to zapis $10^{-6}$.
+
+\funkcja{a.shape, a.size, a.dtype}{atrybuty ndarray (opisane w tygodniu 1)}
+Kształt, liczba elementów, typ elementów. \kod{magnitude.shape[0] // 2} to indeks środka (dzielenie całkowite).
+
+\funkcja{np.float64(1.0)}{skalar NumPy}
+Tak Jupyter wyświetla liczbę zmiennoprzecinkową zwróconą przez NumPy (np. ułamek z komórki o nielokalności). Zachowuje się jak zwykły \kod{float}.
+
+\subsection{Matplotlib}
+\funkcja{plt.subplots(nrows, ncols, figsize=None)}{matplotlib.pyplot (opisane w tygodniu 1)}
+Figura z siatką paneli, zwraca \kod{(fig, axes)}; dziś $1\times3$, $1\times4$ i $1\times2$ panele. \kod{axes} to tablica obiektów \kod{Axes}, po której można iterować (\kod{zip(axes, ...)}).
+
+\funkcja{plt.semilogy(x, y)}{matplotlib.pyplot}
+Jak \kod{plt.plot}, ale z logarytmiczną osią pionową: równe odstępy na osi to mnożenie przez 10. Nadaje się do wielkości dodatnich o wielu rzędach wielkości; wartości $\le0$ są pomijane. Z jednym argumentem rysuje względem indeksów.
+
+\funkcja{plt.figure(figsize=None), plt.xlabel, plt.ylabel, plt.title, plt.show, plt.tight\_layout}{matplotlib.pyplot (opisane w tygodniu 1)}
+Nowa figura, podpisy osi i tytuł bieżącego panelu, wyświetlenie figury, poprawa odstępów między panelami.
+
+\funkcja{ax.imshow(X, cmap, vmin, vmax)}{matplotlib.axes.Axes (opisane w tygodniu 1)}
+Wywoływana wewnątrz \kod{show\_image}. Z \kod{vmin=vmax=None} (czyli \kod{scaled=True}) skala dopasowuje się do danych; tak wyświetlamy widma i obrazy mieszane. Ze skalą stałą $[0,255]$ wartości poniżej 0 są czarne, a powyżej 255 białe, co dotyczy rekonstrukcji z \kod{band\_code}.
+
+\subsection{Elementy języka Python}
+\funkcja{magnitude, phase = f(...)}{rozpakowanie krotki}
+Funkcja zwracająca krotkę \kod{(a, b)} może przypisać obie wartości naraz. Liczba nazw po lewej musi być równa długości krotki.
+
+\funkcja{\{"xlabel": ..., "ylabel": ...\}}{słownik (dict)}
+Słownik par klucz--wartość. Dostęp do wartości: \kod{stats['ratio']}. \kod{compression\_stats} zwraca słownik z kluczami \kod{"ratio"} i \kod{"bpp"}.
+
+\funkcja{f(..., **labels)}{rozpakowanie słownika w wywołaniu}
+Przekazuje pary ze słownika jako argumenty nazwane: \kod{show\_image(x, **labels)} to to samo co \kod{show\_image(x, xlabel="...", ylabel="...")}. Klucze muszą być nazwami parametrów funkcji. W notebooku ten sam słownik \kod{labels} użyto w dwóch komórkach.
+
+\funkcja{zip(a, b, strict=True)}{wbudowana}
+Łączy elementy dwóch kolekcji w pary $(a_0,b_0),(a_1,b_1),\dots$. Z \kod{strict=True} (od Pythona 3.10) zgłasza \kod{ValueError}, gdy długości są różne; bez tego krótsza kolekcja ucina pętlę po cichu.
+
+\funkcja{f"\{kept:.2\%\}", f"\{x:.1f\}", f"\{x:.2f\}"}{f-string z formatem}
+Po dwukropku stoi specyfikacja formatu: \kod{.2\%} mnoży przez 100, zaokrągla do 2 miejsc i dopisuje \kod{\%} (\kod{0.0478515625} $\to$ \kod{4.79\%}); \kod{.1f} i \kod{.2f} to zapis stałoprzecinkowy z 1 lub 2 cyframi po kropce.
+
+\funkcja{title += "..."}{operator przypisania z dodawaniem}
+Dla napisów: doklejenie na końcu. W notebooku tytuł składa się z dwóch linii.
+
+\funkcja{0.0 < x <= 1.0}{łańcuch porównań}
+W Pythonie oznacza \kod{0.0 < x and x <= 1.0}.
+
+\funkcja{float(x)}{wbudowana}
+Zamienia skalar NumPy (np. wynik \kod{mask.mean()}) na zwykłą liczbę Pythona typu \kod{float}.
+
+\funkcja{tuple[FloatArray, FloatArray], dict[str, float], NDArray[np.bool\_]}{adnotacje typów}
+Typ zwracany: krotka dwóch tablic \kod{float64}; słownik z kluczami-napisami i wartościami \kod{float}; tablica logiczna. Tylko dokumentacja, sprawdzana przez \kod{mypy}.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.fourier} z tych zajęć}
+\funkcja{magnitude\_phase(image) -> tuple[FloatArray, FloatArray]}{wavelets\_lab.fourier}
+Liczy \kod{fftshift(fft2(image))} i zwraca parę \kod{(magnitude, phase)}: moduł $|F|$ i fazę $\arg F\in(-\pi,\pi]$, obie \emph{wycentrowane} (częstotliwość zero w \kod{[M // 2, N // 2]}), o kształcie obrazu i typie \kod{float64}. Wejście: obraz w szarościach (dowolna tablica 2D, konwertowana na \kod{float64}). Dla obrazu kolorowego $(M,N,3)$ \kod{fft2} policzyłaby transformatę po dwóch \emph{ostatnich} osiach, co nie ma sensu: trzeba podawać obrazy 2D.
+
+\funkcja{log\_magnitude(magnitude) -> FloatArray}{wavelets\_lab.fourier}
+Zwraca $\log(1+|F|)$ do wyświetlania. Wejście: moduł widma (lub dowolna tablica nieujemna, np. moduł różnicy widm). Wynik zawsze $\ge0$. Wyświetlać ze \kod{scaled=True}.
+
+\funkcja{from\_magnitude\_phase(magnitude, phase) -> FloatArray}{wavelets\_lab.fourier}
+Odwrotność \kod{magnitude\_phase}: buduje $|F|e^{i\varphi}$, cofa centrowanie \kod{ifftshift}, liczy \kod{ifft2} i zwraca część rzeczywistą. Oba argumenty muszą mieć ten sam kształt i być wycentrowane. Dla modułu i fazy z różnych obrazów wynik nie jest już obrazem z $[0,255]$.
+
+\funkcja{lowpass\_mask(shape, half\_width) -> NDArray[np.bool\_]}{wavelets\_lab.fourier (pomocnicza)}
+Maska logiczna o kształcie \kod{shape}: \kod{True} na kwadracie wierszy i kolumn od \kod{c - half\_width} do \kod{c + half\_width - 1} wokół środka \kod{c = (shape[0] // 2, shape[1] // 2)}, czyli $(2h)^2$ wartości \kod{True}. Przeznaczona dla widma \emph{przesuniętego}. Pułapka: dla \kod{half\_width} większego od połowy rozmiaru wycinek z ujemnym początkiem da puste lub dziwne zaznaczenie (indeksy ujemne liczą się od końca).
+
+\funkcja{band\_code(image, half\_width) -> tuple[FloatArray, float]}{wavelets\_lab.fourier}
+Kodowanie pasmowe: zeruje wszystkie współczynniki przesuniętego widma poza kwadratem z \kod{lowpass\_mask}, odwraca transformatę i zwraca parę \kod{(reconstruction, kept\_fraction)}. \kod{reconstruction} to część rzeczywista \kod{ifft2} (\kod{float64}, mogą być wartości spoza $[0,255]$), \kod{kept\_fraction} to zwykły \kod{float}, np. $0{,}0478515625$ dla $h=56$ i obrazu $512\times512$. Zob. ramkę ,,Uwaga'' o asymetrii maski.
+
+\funkcja{compression\_stats(kept\_fraction, bits\_per\_pixel=8.0) -> dict[str, float]}{wavelets\_lab.fourier}
+Zamienia ułamek zachowanych współczynników na słownik \kod{\{"ratio": 1/kept\_fraction, "bpp": bits\_per\_pixel * kept\_fraction\}}. Założenie: każdy zachowany współczynnik kosztuje tyle bitów, ile piksel oryginału (domyślnie 8); w rzeczywistości współczynnik zespolony i informacja o jego położeniu kosztowałyby więcej, więc to szacunek optymistyczny. Zgłasza \kod{ValueError} dla ułamka spoza $(0,1]$.
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.images} używane w notebooku (napisane w tygodniu 1)}
+\funkcja{load\_test\_image(name="camera") -> FloatArray}{wavelets\_lab.images}
+Wczytuje obraz testowy z \kod{skimage.data} przez \kod{getattr(data, name, None)} i zamienia go przez \kod{to\_float} na \kod{float64} na skali $[0,255]$. Dziś \kod{"camera"} ($512\times512$, wartości od 0 do 255) i \kod{"coins"} ($303\times384$, wartości od 1 do 252). Dla nieznanej nazwy \kod{ValueError}.
+
+\funkcja{to\_float(image) -> FloatArray}{wavelets\_lab.images (pomocnicza)}
+Wywoływana wewnątrz \kod{load\_test\_image}: obrazy \kod{uint8} tylko rzutuje na \kod{float64}, obrazy logiczne zamienia na $\{0,255\}$, obrazy \kod{float} z $[0,1]$ mnoży przez 255.
+
+\funkcja{show\_image(image, title=None, ax=None, scaled=False, xlabel="column [pixel]", ylabel="row [pixel]") -> Axes}{wavelets\_lab.images}
+Wyświetla obraz 2D w 256 odcieniach szarości (lub RGB) z podpisanymi osiami i zwraca panel. Dziś ważne są dwa argumenty: \kod{scaled=True} dla widm, fazy i obrazów mieszanych (skala od minimum do maksimum danych) oraz \kod{xlabel}, \kod{ylabel} dla osi częstotliwości. Rekonstrukcje z \kod{band\_code} wyświetlamy w skali stałej, żeby porównywać prawdziwe jasności.
+
+\funkcja{to\_uint8(image)}{wavelets\_lab.images (pomocnicza)}
+Wywoływana w \kod{show\_image} tylko dla obrazów kolorowych; w tym notebooku wszystkie obrazy są w szarościach, więc nie jest używana.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Wyświetlanie widma bez \kod{fftshift}: jasne są cztery rogi zamiast środka.
+  \item Odwracanie przesuniętego widma bez \kod{ifftshift}: obraz wychodzi pomnożony przez szachownicę $(-1)^{m+n}$ (zmiana znaku co piksel).
+  \item Wyświetlanie $|F|$ bez logarytmu: widać jeden biały punkt na czarnym tle.
+  \item Wyświetlanie widma w skali stałej \kod{scaled=False}: wartości $\log(1+|F|)\le17{,}3$ wyglądają prawie czarno, a faza z $(-\pi,\pi]$ całkiem czarno.
+  \item Zapominanie o \kod{.real} po \kod{ifft2}: tablica zespolona, \kod{imshow} zgłasza błąd typu lub ostrzeżenie o odrzuceniu części urojonej.
+  \item Mieszanie widm obrazów o różnych kształtach (np. pełny \kod{camera} $512\times512$ i \kod{coins} $303\times384$): błąd rozgłaszania kształtów. Dlatego w notebooku oba obrazy są $256\times256$.
+  \item \kod{changed = camera} bez \kod{.copy()}: zmienia się oryginał i różnica widm wychodzi zerowa.
+  \item Mylenie \kod{half\_width} z bokiem kwadratu: bok to $2h$, więc ułamek to $(2h)^2/N^2$, a nie $h^2/N^2$.
+  \item Liczenie PSNR z obrazów na skali $[0,1]$ ze stałą $255^2$ (albo odwrotnie): wynik przesunięty o około 48 dB.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Co oznacza wartość widma w punkcie o indeksie $[256,256]$ po \kod{fftshift} dla obrazu $512\times512$? (Odp.: $F[0,0]$, sumę wszystkich pikseli, czyli $512^2$ razy średnią jasność.)
+  \item Dlaczego przez środek widma \kod{camera} biegnie jasny krzyż? (Odp.: DFT traktuje obraz jako okresowy; skoki między górnym a dolnym oraz lewym a prawym brzegiem to krawędzie, które dają wolno malejące współczynniki wzdłuż osi.)
+  \item Udowodnij, że cykliczne przesunięcie obrazu nie zmienia $|F|$. (Odp.: twierdzenie o przesunięciu, $G=e^{-2\pi i(km_0/M+ln_0/N)}F$, a moduł czynnika to 1.)
+  \item Ile współczynników zachowuje \kod{band\_code(camera, 32)} i jakie są stopień kompresji i bpp? (Odp.: $64^2=4096$, ułamek $1/64\approx1{,}56\%$, stopień kompresji 64, bpp $=0{,}125$.)
+  \item Zmień w komórce o nielokalności rozmiar kwadratu na $20\times20$ (\kod{changed[100:120, 240:260]}). Jak zmieni się szerokość ,,płatków'' różnicy widm? (Odp.: zmaleje do około $512/20\approx25{,}6$ indeksu.)
+  \item Zamień w eksperymencie z fazą obraz \kod{coins} na \kod{camera} odbity w poziomie (\kod{camera\_small[:, ::-1]}). Co pokaże obraz z modułem oryginału i fazą odbicia? (Odp.: odbity obraz fotografa: struktura idzie za fazą.)
+  \item Dlaczego zjawisko Gibbsa przy kodowaniu pasmowym jest argumentem za falkami? (Odp.: ostre obcięcie częstotliwości bazą nielokalną rozlewa błąd wokół każdej krawędzi; baza zlokalizowana pozwala opisać krawędź kilkoma współczynnikami w jej pobliżu.)
+\end{enumerate}
+
+\end{document}

@@ -1,0 +1,548 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{2}{Podstawowe operacje na obrazach}{wavelets\_lab.images}{notebooks/02\_image\_operations.ipynb}
+
+\setlength{\emergencystretch}{3em}
+\begin{document}
+\naglowek
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item rozumie pojęcie \emph{operacji punktowej}: nowa jasność piksela zależy tylko od starej jasności tego samego piksela;
+  \item rysuje wykres przekształcenia jasności $x\mapsto T(x)$ i odczytuje z niego skutek operacji (rozjaśnienie, przyciemnienie, zmiana kontrastu, nasycenie);
+  \item rozumie, dlaczego wynik trzeba obcinać do $[0,255]$ i co traci się przy nasyceniu;
+  \item pisze funkcje \kod{scale\_intensity}, \kod{affine\_intensity}, \kod{normalize}, \kod{stretch\_contrast}, \kod{gamma\_correction} i rozumie rolę pochodnej $T'(x)$ jako lokalnej zmiany kontrastu;
+  \item rysuje i interpretuje histogram jasności obrazu;
+  \item binaryzuje obraz progiem i rozumie binaryzację jako najprostszą segmentację;
+  \item rozszerza obraz przez odbicie lustrzane (\kod{np.flip}, \kod{np.concatenate});
+  \item buduje maski przycinania (twardą i łagodną) za pomocą rozgłaszania (\emph{broadcasting}) i miesza obraz z tłem kombinacją wypukłą.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--10 min & Przypomnienie konwencji z tygodnia 1 (\kod{float64} na $[0,255]$, \kod{load\_test\_image}, \kod{show\_image}); wczytanie obrazu \kod{camera}. \\
+10--25 min & Teoria: operacje punktowe, wykres $T(x)$, obcinanie i nasycenie, przekształcenie afiniczne, kontrast jako nachylenie, korekcja gamma. \\
+25--40 min & Live coding w module: \kod{\_clip}, \kod{scale\_intensity}, \kod{affine\_intensity}, \kod{gamma\_correction}; notebook: wykresy przekształceń jasności. \\
+40--55 min & Kod: \kod{normalize}, \kod{stretch\_contrast}; notebook: sześć wersji zdjęcia i histogramy. \\
+55--65 min & Teoria i kod: binaryzacja (\kod{binarize}), cztery progi. \\
+65--72 min & Odbicie lustrzane (\kod{mirror\_extend}). \\
+72--87 min & Maski przycinania: \kod{rectangle\_mask}, \kod{apply\_mask}, profil maski wzdłuż wiersza 180. \\
+87--90 min & Podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Operacje punktowe}
+Niech $f(m,n)\in[0,255]$ oznacza jasność piksela w wierszu $m$ i kolumnie $n$. \emph{Operacja punktowa} to złożenie obrazu z jedną funkcją jednej zmiennej $T\colon[0,255]\to[0,255]$:
+\[
+  g(m,n) = T\bigl(f(m,n)\bigr)\qquad\text{dla wszystkich } m,n.
+\]
+Wynik nie zależy od położenia piksela ani od jego sąsiadów. Cała operacja jest więc opisana \emph{wykresem} funkcji $T$ i dlatego notebook zaczyna od narysowania tych wykresów na siatce wszystkich jasności $x=0,1,\dots,255$, zanim zastosuje je do zdjęcia. Funkcje modułu działają na tablicach dowolnego kształtu, więc ta sama funkcja przetwarza wektor $x$ (wykres) i macierz $512\times512$ (obraz).
+
+Jeżeli $T$ jest różniczkowalna, to dwa bliskie poziomy jasności $x$ i $x+h$ przechodzą na poziomy odległe o około $T'(x)\,h$. Stąd prosta reguła, którą warto zapisać na tablicy:
+\begin{itemize}
+  \item $T'(x)>1$: różnice jasności w okolicy $x$ rosną, \textbf{kontrast w tym zakresie rośnie};
+  \item $T'(x)<1$: różnice maleją, kontrast spada;
+  \item $T'(x)=0$ (odcinek poziomy, np. po obcięciu): różne jasności zlewają się w jedną, \textbf{szczegóły giną bezpowrotnie}.
+\end{itemize}
+
+\subsection{Mnożenie jasności i nasycenie}
+Rozjaśnienie i przyciemnienie to $T(x)=\min\bigl(\max(a x,0),255\bigr)$, czyli mnożenie przez stałą $a>0$ i obcięcie do $[0,255]$. Dla $a=1{,}2$ wszystkie piksele jaśniejsze niż $255/1{,}2=212{,}5$ dostają wartość $255$ (\emph{nasycenie}). Na obrazie \kod{camera} dotyczy to około $5{,}9\%$ pikseli (głównie nieba); ich wzajemne różnice znikają. Dla $a=1/1{,}2$ obcięcie nie jest potrzebne, wykres jest prostą o nachyleniu mniejszym od 1, a cały obraz jest ciemniejszy i ma nieco mniejszy kontrast.
+
+\subsection{Przekształcenie afiniczne i kontrast}
+Ogólniej $T(x)=\operatorname{clip}(b + a x)$, gdzie $a$ to wzmocnienie (\emph{gain}), a $b$ przesunięcie (\emph{offset}). W notebooku $a=0{,}8$, $b=25$:
+\[
+  T(0)=25,\qquad T(255)=25+0{,}8\cdot255=229 .
+\]
+Zakres jasności $[0,255]$ (długość 255) przechodzi na $[25,229]$ (długość $204=0{,}8\cdot255$): czerń staje się ciemnoszara, biel jasnoszara, obraz wygląda jak przez mgłę. Kontrast rozumiemy tu po prostu jako rozpiętość jasności $\max f-\min f$; przekształcenie afiniczne mnoży ją przez $a$.
+
+\subsection{Rozciąganie kontrastu}
+Odwrotnością ,,zamglenia'' jest przekształcenie, które najciemniejszy piksel obrazu wysyła na $0$, a najjaśniejszy na $255$:
+\[
+  T(x) = 255\cdot\frac{x-\min f}{\max f-\min f}.
+\]
+To złożenie normalizacji do $[0,1]$ (funkcja \kod{normalize}) z mnożeniem przez 255. Jest to znów funkcja afiniczna, więc złożenie ,,obniż kontrast, potem rozciągnij'' jest afiniczne i wysyła $\min f\mapsto0$, $\max f\mapsto255$. Obraz \kod{camera} ma $\min f=0$ i $\max f=255$, więc rozciągnięcie obrazu o obniżonym kontraście odtwarza oryginał (sprawdziliśmy: różnica rzędu $10^{-14}$, czyli błąd zaokrągleń). Nie jest to prawdą w ogólności: gdyby część pikseli została obcięta, informacji nie dałoby się odzyskać. Gdy obraz jest stały ($\max f=\min f$), wzór dzieliłby przez zero, więc \kod{normalize} zwraca wtedy zera.
+
+\subsection{Histogram}
+Histogram obrazu to funkcja $h(k)$ = liczba pikseli, których jasność wpada do $k$-tego przedziału (\emph{kubełka}). W notebooku przedział $[0,255]$ dzielimy na 64 równe kubełki o szerokości $255/64\approx4$. Histogram nie mówi, \emph{gdzie} leżą piksele, tylko \emph{ile} jest pikseli danej jasności. Operacja punktowa przesuwa ,,masę'' histogramu zgodnie z $T$: przekształcenie afiniczne z $a=0{,}8$, $b=25$ ściska histogram do $[25,229]$ i podwyższa słupki (ta sama liczba pikseli na krótszym odcinku), a rozciągnięcie rozkłada go z powrotem na $[0,255]$.
+
+\subsection{Korekcja gamma}
+Korekcja gamma to przekształcenie nieliniowe
+\[
+  T(x) = 255\left(\frac{x}{255}\right)^{\gamma},\qquad \gamma>0 .
+\]
+Zawsze $T(0)=0$ i $T(255)=255$, więc czerń i biel zostają na miejscu i nic nie jest obcinane. Pochodna to $T'(x)=\gamma\,(x/255)^{\gamma-1}$.
+\begin{itemize}
+  \item $\gamma=0{,}5$: krzywa wklęsła, leży nad prostą $y=x$ (rozjaśnia). $T'(x)>1 \iff 0{,}5\,(x/255)^{-1/2}>1 \iff x<255/4=63{,}75$. Kontrast rośnie w cieniach (dla jasności poniżej ok.~64), a maleje w światłach. Np. $T(64)\approx127{,}7$: ćwierć skali przechodzi na połowę skali.
+  \item $\gamma=2$: krzywa wypukła, leży pod prostą $y=x$ (przyciemnia). $T'(x)=2x/255>1\iff x>127{,}5$: kontrast rośnie w jasnych partiach. Np. $T(128)\approx64{,}3$.
+\end{itemize}
+Funkcja wymaga $\gamma>0$; dla $\gamma\le0$ zgłasza wyjątek (dla $\gamma=0$ cały obraz byłby biały, a ujemne $\gamma$ odwraca monotoniczność i daje dzielenie przez zero w pikselach czarnych).
+
+\subsection{Binaryzacja (progowanie)}
+Dla progu $t$ binaryzacja to
+\[
+  g(m,n)=\begin{cases}255,& f(m,n)>t,\\ 0,& f(m,n)\le t,\end{cases}
+\]
+czyli $255$ razy funkcja charakterystyczna zbioru $\{f>t\}$. Wykres $T$ to schodek: pochodna jest zerowa wszędzie poza progiem, więc cała informacja o odcieniach ginie i zostaje tylko podział na ,,jasne'' i ,,ciemne''. Na obrazie \kod{camera} odsetek białych pikseli maleje z progiem: około $71{,}7\%$ dla $t=50$, $68{,}1\%$ dla $t=100$, $51{,}5\%$ dla $t=150$ i $21{,}0\%$ dla $t=200$. Binaryzacja to najprostsza \emph{segmentacja}: oddziela obiekt od tła, jeśli mają różne jasności (ciemny płaszcz fotografa od jasnego nieba).
+
+\subsection{Odbicie lustrzane}
+Obraz o $N$ kolumnach przedłużamy do $2N$ kolumn wzorem
+\[
+  g(m,n)=\begin{cases} f(m,n), & 0\le n\le N-1,\\ f(m,\,2N-1-n), & N\le n\le 2N-1.\end{cases}
+\]
+Kolumny $N-1$ i $N$ są identyczne (dla \kod{camera}: kolumny 511 i 512), więc na szwie \emph{nie powstaje skok} jasności. Dlatego przedłużenie lustrzane jest standardowym sposobem przedłużania sygnału za jego brzeg przed filtrowaniem (wykorzystamy to w tygodniu 3). Przedłużenie zerami albo stałą dawałoby sztuczną krawędź.
+
+\subsection{Maski przycinania}
+Maska to tablica wag $w(m,n)\in[0,1]$ tego samego kształtu co obraz. Mieszanie obrazu z tłem o jasności $c$ (domyślnie biel, $c=255$) to \emph{kombinacja wypukła}
+\[
+  g = w\, f + (1-w)\, c .
+\]
+Tam, gdzie $w=1$, zostaje obraz, gdzie $w=0$ tylko tło, pomiędzy oba się mieszają. Prostokąt w notebooku to wiersze $60,\dots,299$ i kolumny $150,\dots,399$ (prawy dolny róg podajemy ,,o jeden za'' ostatnim pikselem, jak w wycinkach Pythona), czyli $240\cdot250=60\,000$ pikseli. Odległość piksela od prostokąta mierzymy w normie maksimum:
+\[
+  d_{\text{w}}(m)=\max(m_0-m,\;m-(m_1-1),\;0),\quad d_{\text{k}}(n)=\max(n_0-n,\;n-(n_1-1),\;0),\quad d=\max(d_{\text{w}},d_{\text{k}}),
+\]
+gdzie $(m_0,n_0)$ to lewy górny róg, a $(m_1,n_1)$ prawy dolny (wyłącznie). Wewnątrz $d=0$. Maska twarda to $w=\mathbf 1\{d=0\}$ (skok z 1 do 0), maska łagodna z rampą szerokości $r$ to
+\[
+  w=\max\!\Bigl(0,\;1-\frac{d}{r}\Bigr),
+\]
+która maleje liniowo i osiąga 0 w odległości $r$. Wzdłuż wiersza 180 przy $r=40$: maska jest równa $0$ dla kolumn $\le110$, $0{,}25$ w kolumnie 120, $0{,}5$ w kolumnie 130, $0{,}75$ w kolumnie 140, $0{,}975$ w kolumnie 149, $1$ w kolumnach $150$--$399$ i symetrycznie opada do $0$ w kolumnie 440. Wykres to trapez, a dla maski twardej prostokąt (schodki).
+
+\begin{zycie}[: suwaki ,,Jasność'' i ,,Kontrast'' w edytorze zdjęć]
+Suwaki w telefonowym edytorze zdjęć robią dokładnie to, co \kod{scale\_intensity} i \kod{affine\_intensity}. Gdy przesadzimy z jasnością, niebo staje się jednolicie białe: to jest nasycenie z sekcji ,,Brightness and contrast'' (panel \kod{brighter (x 1.2)}), w którym ok. 6\% pikseli dostaje wartość 255 i szczegóły chmur znikają. Przycisk ,,auto'' (automatyczne wyrównanie) działa jak \kod{stretch\_contrast}: najciemniejszy piksel staje się czarny, najjaśniejszy biały.
+\end{zycie}
+
+\begin{zycie}[: korekcja gamma a ,,cienie'' w edytorze]
+Suwak ,,Cienie'' w edytorze rozjaśnia ciemne partie, prawie nie ruszając jasnych. Tak działa krzywa $\gamma=0{,}5$ z notebooka: w panelu \kod{gamma 0.5} widać fakturę i guziki ciemnego płaszcza fotografa, które w oryginale są prawie czarne, a niebo pozostaje jasne i nie jest obcięte.
+\end{zycie}
+
+\begin{zycie}[: skaner dokumentów w trybie czarno-białym]
+Aplikacja ,,skanująca'' dokument telefonem i zapisująca go w trybie czarno-białym robi binaryzację: każdy piksel staje się czarny albo biały. Zła wartość progu daje to, co w sekcji ,,Binarization'': próg za niski (50) i niemal wszystko jest białe, za wysoki (200) i jasnoszare tło (u nas część nieba) robi się czarne.
+\end{zycie}
+
+\begin{zycie}[: zdjęcie z rozmytą ramką]
+Zdjęcie przycięte ,,z miękką krawędzią'' (np. portret wtopiony w białe tło na zaproszeniu) to dokładnie \kod{apply\_mask} z maską łagodną: obraz płynnie przechodzi w biel na pasie szerokości 40 pikseli. Twarde przycięcie zostawia ostrą, sztuczną krawędź.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 0: przypomnienie i nagłówek modułu}
+Pracujemy dalej w pliku \kod{src/wavelets\_lab/images.py} z tygodnia 1. Nagłówek modułu (importy, alias \kod{FloatArray}, stała \kod{MAX\_INTENSITY = 255.0}) oraz funkcje \kod{to\_float}, \kod{to\_uint8}, \kod{load\_test\_image}, \kod{show\_image}, \kod{rgb\_to\_ycbcr}, \kod{ycbcr\_to\_rgb} zostały napisane w tygodniu 1 (patrz scenariusz tygodnia 1, kroki 1--4 i 7) i nie powtarzamy ich tutaj. Przypominamy tylko zasadę: każda funkcja przyjmuje obraz jako tablicę na skali $[0,255]$ i zwraca \emph{nowy} obraz, nigdy nie modyfikując wejścia.
+
+Pierwsza komórka notebooka:
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import images
+\end{lstlisting}
+
+\subsection{Krok 1: notebook, obraz testowy}
+\begin{lstlisting}
+camera = images.load_test_image("camera")
+camera.shape, camera.min(), camera.max()
+\end{lstlisting}
+\begin{oczekiwane}
+\kod{((512, 512), np.float64(0.0), np.float64(255.0))}. Obraz używa pełnego zakresu: najciemniejszy piksel ma jasność 0, najjaśniejszy 255. Ten fakt będzie ważny w kroku 5 (rozciąganie kontrastu odtworzy oryginał). Zapis \kod{np.float64(0.0)} to sposób, w jaki nowsze wersje NumPy wypisują skalar typu NumPy.
+\end{oczekiwane}
+
+\subsection{Krok 2: moduł, przekształcenia jasności}
+Studenci dopisują na końcu modułu prywatną funkcję pomocniczą obcinania:
+\begin{lstlisting}
+def _clip(image: FloatArray) -> FloatArray:
+    return np.clip(image, 0.0, MAX_INTENSITY)
+\end{lstlisting}
+Następnie trzy przekształcenia jasności:
+\begin{lstlisting}
+def scale_intensity(image: ArrayLike, factor: float) -> FloatArray:
+    """Multiply all intensities by ``factor`` and clip to ``[0, 255]``."""
+    return _clip(np.asarray(image, dtype=np.float64) * factor)
+
+
+def affine_intensity(image: ArrayLike, gain: float, offset: float) -> FloatArray:
+    """Apply ``offset + gain * image`` and clip to ``[0, 255]``."""
+    return _clip(offset + gain * np.asarray(image, dtype=np.float64))
+
+
+def gamma_correction(image: ArrayLike, gamma: float) -> FloatArray:
+    """Apply the gamma correction ``255 * (image / 255) ** gamma``."""
+    if gamma <= 0:
+        raise ValueError("gamma must be positive")
+    unit = _clip(np.asarray(image, dtype=np.float64)) / MAX_INTENSITY
+    return MAX_INTENSITY * unit**gamma
+\end{lstlisting}
+Do omówienia: wszystkie trzy funkcje są \emph{zwektoryzowane}: mnożenie, dodawanie i potęgowanie działają na całej tablicy naraz, bez pętli po pikselach. \kod{np.asarray(..., dtype=np.float64)} gwarantuje arytmetykę zmiennoprzecinkową (gdyby ktoś podał obraz \kod{uint8}, mnożenie przez $1{,}2$ i tak dałoby \kod{float}, ale dodawanie liczb całkowitych mogłoby się przepełnić). W \kod{gamma\_correction} najpierw obcinamy wejście do $[0,255]$, bo potęga ułamkowa liczby ujemnej daje \kod{nan}; dopiero potem dzielimy przez 255, żeby potęgować liczby z $[0,1]$ (wtedy $u^\gamma\in[0,1]$ i nie ma obcinania na wyjściu). Operator \kod{**} to potęgowanie element po elemencie.
+
+\begin{pytanie}
+Dlaczego \kod{gamma\_correction} nie potrzebuje \kod{\_clip} na wyjściu, a \kod{scale\_intensity} potrzebuje? (Odpowiedź: dla $u\in[0,1]$ i $\gamma>0$ mamy $u^\gamma\in[0,1]$, więc $255u^\gamma\in[0,255]$. Mnożenie przez $a>1$ może wyjść poza 255.)
+\end{pytanie}
+
+\subsection{Krok 3: notebook, wykresy przekształceń jasności}
+\begin{lstlisting}
+x = np.linspace(0.0, 255.0, 256)
+maps = {
+    "brighter: 1.2 x": images.scale_intensity(x, 1.2),
+    "darker: x / 1.2": images.scale_intensity(x, 1 / 1.2),
+    "lower contrast: 25 + 0.8 x": images.affine_intensity(x, 0.8, 25),
+    "gamma 0.5": images.gamma_correction(x, 0.5),
+    "gamma 2": images.gamma_correction(x, 2.0),
+}
+plt.figure(figsize=(6, 6))
+plt.plot(x, x, "k--", label="identity")
+for label, y in maps.items():
+    plt.plot(x, y, label=label)
+plt.xlabel("input intensity")
+plt.ylabel("output intensity")
+plt.legend()
+plt.show()
+\end{lstlisting}
+Do omówienia: \py{np.linspace(0.0, 255.0, 256)} to wektor $0,1,2,\dots,255$ (krok dokładnie 1, bo 256 punktów na odcinku długości 255). Słownik \kod{maps} przypisuje opisom tablice wartości $T(x)$; pętla \kod{for label, y in maps.items()} rysuje każdą krzywą z etykietą do legendy. Styl \kod{"k--"} to czarna (\emph{blac\textbf{k}}) linia przerywana.
+\begin{oczekiwane}
+Jeden kwadratowy wykres z sześcioma krzywymi: przerywana przekątna (identyczność); prosta $1{,}2x$, która od $x=212{,}5$ staje się poziomą linią na wysokości 255 (nasycenie); bardziej płaska prosta $x/1{,}2$ kończąca się na $212{,}5$; prosta od $25$ do $229$ (mniej stroma niż przekątna); wklęsła krzywa $\gamma=0{,}5$ nad przekątną; wypukła krzywa $\gamma=2$ pod przekątną. Obie krzywe gamma przechodzą przez $(0,0)$ i $(255,255)$.
+\end{oczekiwane}
+\begin{pytanie}
+Gdzie krzywa $\gamma=0{,}5$ ma nachylenie większe niż przekątna? (Odpowiedź: dla $x<63{,}75$, bo $T'(x)=0{,}5\,(x/255)^{-1/2}>1\iff x<255/4$. Tam kontrast rośnie.)
+\end{pytanie}
+
+\subsection{Krok 4: moduł, normalizacja i rozciąganie kontrastu}
+\begin{lstlisting}
+def normalize(image: ArrayLike) -> FloatArray:
+    """Rescale an image linearly to the unit interval ``[0, 1]``."""
+    array = np.asarray(image, dtype=np.float64)
+    low, high = array.min(), array.max()
+    if high == low:
+        return np.zeros_like(array)
+    return np.asarray((array - low) / (high - low), dtype=np.float64)
+
+
+def stretch_contrast(image: ArrayLike) -> FloatArray:
+    """Stretch the intensity range of an image to the full ``[0, 255]``."""
+    return normalize(image) * MAX_INTENSITY
+\end{lstlisting}
+Do omówienia: \kod{low, high = array.min(), array.max()} to rozpakowanie krotki. Przypadek obrazu stałego trzeba obsłużyć osobno, bo dzielenie przez zero dałoby \kod{nan} (dla $0/0$) i ostrzeżenie. \kod{np.zeros\_like(array)} tworzy tablicę zer o tym samym kształcie i typie. \kod{normalize} przyda się w dalszych tygodniach do wyświetlania wielkości, które nie są jasnościami.
+
+\subsection{Krok 5: notebook, jasność i kontrast na zdjęciu}
+\begin{lstlisting}
+lower = images.affine_intensity(camera, 0.8, 25)
+versions = {
+    "original": camera,
+    "brighter (x 1.2)": images.scale_intensity(camera, 1.2),
+    "darker (/ 1.2)": images.scale_intensity(camera, 1 / 1.2),
+    "lower contrast": lower,
+    "lower contrast, stretched": images.stretch_contrast(lower),
+    "gamma 0.5": images.gamma_correction(camera, 0.5),
+}
+fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+for ax, (title, image) in zip(axes.flat, versions.items(), strict=True):
+    images.show_image(image, title, ax=ax)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \py{plt.subplots(2, 3)} zwraca tablicę paneli o kształcie $(2,3)$; \kod{axes.flat} przechodzi po nich wierszami (,,w kolejności czytania''). \kod{zip(..., strict=True)} łączy w pary panele i wpisy słownika, a jeśli ich liczby się różnią, zgłasza \kod{ValueError} zamiast po cichu pominąć nadmiarowe elementy. Wszystkie obrazy pokazujemy w \textbf{skali stałej} (domyślne \kod{scaled=False} w \kod{show\_image}), bo porównujemy prawdziwe jasności.
+\begin{oczekiwane}
+Siatka $2\times3$. \kod{brighter (x 1.2)}: niebo jednolicie białe, chmury i gradient nieba znikają (nasycenie). \kod{darker (/ 1.2)}: cały obraz ciemniejszy, bez utraty szczegółów. \kod{lower contrast}: szary, ,,zamglony'' obraz, czerń płaszcza jest ciemnoszara. \kod{lower contrast, stretched}: wygląda jak oryginał. \kod{gamma 0.5}: jasny obraz, w którym widać fakturę ciemnego płaszcza i trawy.
+\end{oczekiwane}
+\begin{pytanie}
+Czy rozciągnięcie obrazu \kod{brighter (x 1.2)} przywróciłoby szczegóły nieba? (Odpowiedź: nie. Piksele o różnych jasnościach powyżej 212,5 dostały tę samą wartość 255; operacja punktowa nie odróżni ich od siebie. Informacja zginęła.)
+\end{pytanie}
+
+\subsection{Krok 6: notebook, histogramy}
+\begin{lstlisting}
+plt.figure(figsize=(10, 4))
+for title in ("original", "lower contrast", "lower contrast, stretched"):
+    plt.hist(
+        versions[title].ravel(), bins=64, range=(0, 255), histtype="step", label=title
+    )
+plt.xlabel("intensity")
+plt.ylabel("number of pixels")
+plt.legend()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{.ravel()} spłaszcza macierz $512\times512$ do wektora $262\,144$ jasności (histogramowi nie jest potrzebne położenie pikseli). \kod{range=(0, 255)} ustala ten sam podział na kubełki dla wszystkich trzech krzywych, więc są porównywalne. \kod{histtype="step"} rysuje tylko kontur.
+\begin{oczekiwane}
+Histogram oryginału ma trzy wyraźne garby: ciemny (płaszcz, około 0--40), środkowy (trawa, około 120--170) i jasny (niebo, około 180--220). Histogram ,,lower contrast'' to ten sam kształt ściśnięty do $[25,229]$, z wyższymi słupkami. Histogram rozciągnięty pokrywa się \emph{dokładnie} z oryginałem, dlatego krzywa ,,original'' (niebieska) jest prawie niewidoczna: zasłania ją krzywa ,,stretched''. To dlatego, że $\min=0$, $\max=255$ w oryginale (krok 1) i oba przekształcenia są afiniczne.
+\end{oczekiwane}
+
+\subsection{Krok 7: binaryzacja}
+\begin{lstlisting}
+def binarize(image: ArrayLike, threshold: float) -> FloatArray:
+    """Map intensities above ``threshold`` to 255 and the rest to 0."""
+    return np.where(np.asarray(image) > threshold, MAX_INTENSITY, 0.0)
+\end{lstlisting}
+Do omówienia: porównanie \py{np.asarray(image) > threshold} daje tablicę logiczną (\kod{bool}) tego samego kształtu; \kod{np.where(warunek, a, b)} wybiera element po elemencie \kod{a} tam, gdzie warunek jest prawdziwy, i \kod{b} gdzie indziej. Wynik jest typu \kod{float64} z wartościami tylko $0$ i $255$, czyli zgodny z konwencją kursu (można go od razu wyświetlić \kod{show\_image}).
+
+Komórka notebooka:
+\begin{lstlisting}
+fig, axes = plt.subplots(1, 4, figsize=(16, 4))
+for ax, threshold in zip(axes, [50, 100, 150, 200], strict=True):
+    images.show_image(
+        images.binarize(camera, threshold), f"threshold {threshold}", ax=ax
+    )
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Cztery czarno-białe obrazy. Próg 50: prawie wszystko białe poza płaszczem, włosami i ciemnymi elementami statywu (ok.~72\% białych pikseli). Próg 100: podobnie, wyraźna sylwetka fotografa i statywu na białym tle. Próg 150: trawa rozpada się na drobny biało-czarny ,,szum'' (jej jasności leżą w pobliżu progu), ok.~51\% białych. Próg 200: białe zostaje głównie lewa i środkowa część nieba (ok.~21\% białych); prawa górna część nieba jest ciemniejsza niż 200 i też robi się czarna.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego przy progu 150 trawa wygląda jak szum, a przy 50 jest jednolicie biała? (Odpowiedź: jasności trawy rozkładają się wokół środkowego garbu histogramu, czyli w okolicy 150; próg w środku rozkładu dzieli piksele losowo, próg 50 leży daleko poniżej.)
+\end{pytanie}
+
+\subsection{Krok 8: odbicie lustrzane}
+\begin{lstlisting}
+def mirror_extend(image: ArrayLike, axis: int = 1) -> FloatArray:
+    """Append the mirror image of ``image`` along ``axis``."""
+    array = np.asarray(image, dtype=np.float64)
+    return np.concatenate([array, np.flip(array, axis=axis)], axis=axis)
+\end{lstlisting}
+Do omówienia: \kod{np.flip(array, axis=1)} odwraca kolejność kolumn (to samo co \kod{array[:, ::-1]}), a \kod{axis=0} kolejność wierszy. \kod{np.concatenate} skleja listę tablic wzdłuż wskazanej osi; pozostałe wymiary muszą się zgadzać.
+
+Komórka notebooka:
+\begin{lstlisting}
+extended = images.mirror_extend(camera)
+fig, ax = plt.subplots(figsize=(12, 6))
+images.show_image(extended, f"mirror extension, shape {extended.shape}", ax=ax)
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Tytuł \kod{mirror extension, shape (512, 1024)}; oś kolumn sięga 1023. Prawa połowa to lustrzane odbicie lewej: dwóch fotografów zwróconych do siebie aparatami. Kolumny 511 i 512 są identyczne, więc na szwie nie ma żadnej krawędzi.
+\end{oczekiwane}
+\begin{pytanie}
+Jaki kształt da \py{images.mirror_extend(camera, axis=0)}? (Odpowiedź: \kod{(1024, 512)}; dolna połowa to obraz odwrócony do góry nogami.)
+\end{pytanie}
+
+\subsection{Krok 9: maski przycinania}
+\begin{lstlisting}
+def rectangle_mask(
+    shape: tuple[int, int],
+    top_left: tuple[int, int],
+    bottom_right: tuple[int, int],
+    ramp: int = 0,
+) -> FloatArray:
+    """Build a crop mask equal to 1 inside a rectangle and 0 far outside it."""
+    rows = np.arange(shape[0])[:, np.newaxis]
+    cols = np.arange(shape[1])[np.newaxis, :]
+    row_dist = np.maximum(
+        np.maximum(top_left[0] - rows, rows - (bottom_right[0] - 1)), 0
+    )
+    col_dist = np.maximum(
+        np.maximum(top_left[1] - cols, cols - (bottom_right[1] - 1)), 0
+    )
+    distance = np.maximum(row_dist, col_dist).astype(np.float64)
+    if ramp <= 0:
+        return np.asarray(distance == 0, dtype=np.float64)
+    return np.clip(1.0 - distance / ramp, 0.0, 1.0)
+
+
+def apply_mask(
+    image: ArrayLike, mask: ArrayLike, background: float = MAX_INTENSITY
+) -> FloatArray:
+    """Blend an image with a constant background using a mask."""
+    weights = np.asarray(mask, dtype=np.float64)
+    return weights * np.asarray(image, dtype=np.float64) + (1.0 - weights) * (
+        background
+    )
+\end{lstlisting}
+Do omówienia (najważniejszy fragment techniczny zajęć): \kod{rows} ma kształt $(512,1)$ (kolumna), \kod{cols} kształt $(1,512)$ (wiersz). \kod{row\_dist} ma kształt $(512,1)$, \kod{col\_dist} kształt $(1,512)$, a \kod{np.maximum(row\_dist, col\_dist)} dzięki rozgłaszaniu daje pełną macierz $(512,512)$ odległości, bez żadnej pętli. Warto narysować na tablicy mały przykład $4\times5$. Porównanie \kod{distance == 0} daje tablicę logiczną, którą zamieniamy na $0/1$. W wersji łagodnej \kod{np.clip(1 - d/r, 0, 1)} jest równe 1 wewnątrz, maleje liniowo i od odległości $r$ jest zerem. W \kod{apply\_mask} nawias wokół \kod{background} jest tylko efektem formatowania kodu (narzędzie \kod{ruff format} łamie długą linię).
+
+Komórka notebooka:
+\begin{lstlisting}
+hard = images.rectangle_mask(camera.shape, (60, 150), (300, 400))
+smooth = images.rectangle_mask(camera.shape, (60, 150), (300, 400), ramp=40)
+fig, axes = plt.subplots(1, 3, figsize=(16, 5))
+images.show_image(images.apply_mask(camera, hard), "hard crop", ax=axes[0])
+images.show_image(images.apply_mask(camera, smooth), "smooth crop", ax=axes[1])
+axes[2].plot(hard[180], label="hard mask")
+axes[2].plot(smooth[180], label="smooth mask")
+axes[2].set_xlabel("column [pixel]")
+axes[2].set_ylabel("mask weight")
+axes[2].set_title("masks along row 180")
+axes[2].legend()
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Lewy panel: prostokąt z głową fotografa i aparatem (wiersze 60--299, kolumny 150--399) na białym tle, z ostrymi brzegami. Środkowy panel: ten sam fragment, który płynnie przechodzi w biel na pasie szerokości 40 pikseli (w rogach przejście ma kształt kwadratowej ramki, bo używamy normy maksimum). Prawy panel: zwykły wykres. Maska twarda wzdłuż wiersza 180 to prostokątny impuls (0, skok do 1 w kolumnie 150, powrót do 0 za kolumną 399); maska łagodna to trapez, rosnący od kolumny 110 do 150 i opadający od 399 do 439. Maska twarda ma sumę $60\,000 = 240\cdot250$ (liczba pikseli prostokąta).
+\end{oczekiwane}
+\begin{pytanie}
+Ile wynosi waga maski łagodnej w wierszu 180, kolumnie 130? (Odpowiedź: odległość od prostokąta to $150-130=20$, więc $1-20/40=0{,}5$; piksel jest w połowie obrazem, w połowie bielą.)
+\end{pytanie}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Biblioteka tablic wielowymiarowych \kod{numpy.ndarray} i operacji na nich (opisana w tygodniu 1). Na tych zajęciach szczególnie ważne są operacje zwektoryzowane (działające na całych tablicach), porównania dające tablice logiczne i rozgłaszanie.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Biblioteka wykresów (opisana w tygodniu 1). Nowe są: wiele krzywych z legendą, histogramy i siatki paneli $2\times3$.
+  \item[\kod{wavelets\_lab.images}] Moduł kursu z obrazami i operacjami punktowymi (plik \kod{src/wavelets\_lab/images.py}); w tym tygodniu rozszerzamy go o dziesięć funkcji.
+\end{description}
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.images} z tygodnia 1 (przypomnienie)}
+\funkcja{load\_test\_image(name="camera") -> FloatArray}{wavelets\_lab.images (opisane w tygodniu 1)}
+Wczytuje obraz testowy z \kod{skimage.data} jako \kod{float64} na $[0,255]$. Tu: \kod{"camera"}, obraz $512\times512$ w szarościach, o wartościach od 0 do 255. Dla nieznanej nazwy zgłasza \kod{ValueError}.
+
+\funkcja{show\_image(image, title=None, ax=None, scaled=False, xlabel="column [pixel]", ylabel="row [pixel]") -> Axes}{wavelets\_lab.images (opisane w tygodniu 1)}
+Wyświetla obraz z mapą 256 odcieni szarości i podpisanymi osiami. Domyślnie \textbf{skala stała} ($0$ czarne, $255$ białe), co jest kluczowe na tych zajęciach: dzięki temu widać rozjaśnienie, przyciemnienie i utratę kontrastu. Argument \kod{ax} wskazuje panel, na którym rysujemy. Wewnętrznie korzysta z \kod{to\_float}/\kod{to\_uint8} (tydzień 1); \kod{to\_uint8} jest wywoływane tylko dla obrazów kolorowych, więc w tym notebooku nie jest używane.
+
+\subsection{Nowe funkcje modułu \kod{wavelets\_lab.images}}
+\funkcja{\_clip(image) -> FloatArray}{wavelets\_lab.images (pomocnicza, prywatna)}
+Obcina wartości do $[0,255]$ przez \kod{np.clip(image, 0.0, MAX\_INTENSITY)}. Podkreślenie w nazwie oznacza, że funkcja nie jest częścią publicznego interfejsu modułu. Oczekuje tablicy NumPy (nie listy), bo jest wołana już po \kod{np.asarray}. Używana przez \kod{scale\_intensity}, \kod{affine\_intensity} i \kod{gamma\_correction}.
+
+\funkcja{scale\_intensity(image, factor) -> FloatArray}{wavelets\_lab.images}
+Zwraca $\operatorname{clip}(\text{factor}\cdot\text{image})$. \textbf{Parametry:} \kod{image} -- obraz (lub dowolna tablica, np. wektor jasności $x$); \kod{factor} -- liczba rzeczywista, $>1$ rozjaśnia, $<1$ przyciemnia (w notebooku $1{,}2$ i $1/1{,}2$). \textbf{Wynik:} nowa tablica \kod{float64} tego samego kształtu, wartości w $[0,255]$. \textbf{Pułapki:} rozjaśnienie powoduje nasycenie (dla $1{,}2$ wszystkie wartości $\ge212{,}5$ dają 255) i nieodwracalną utratę szczegółów; ujemny \kod{factor} dałby obraz całkowicie czarny po obcięciu.
+
+\funkcja{affine\_intensity(image, gain, offset) -> FloatArray}{wavelets\_lab.images}
+Zwraca $\operatorname{clip}(\text{offset} + \text{gain}\cdot\text{image})$. \textbf{Parametry:} \kod{gain} -- nachylenie (zmiana kontrastu; $0{,}8$ zmniejsza rozpiętość jasności o 20\%), \kod{offset} -- przesunięcie jasności (w notebooku 25). \textbf{Wynik:} \kod{float64} na $[0,255]$; dla \kod{camera} z $(0{,}8;\,25)$ zakres to dokładnie $[25,229]$. \textbf{Pułapki:} kolejność argumentów to (\kod{gain}, \kod{offset}), nie odwrotnie; \kod{scale\_intensity(x, a)} to szczególny przypadek \kod{affine\_intensity(x, a, 0)}.
+
+\funkcja{normalize(image) -> FloatArray}{wavelets\_lab.images}
+Liniowe przeskalowanie do $[0,1]$: $(x-\min)/(\max-\min)$. \textbf{Wynik:} \kod{float64} o minimum 0 i maksimum 1; dla obrazu stałego zwraca zera (\kod{np.zeros\_like}), żeby uniknąć dzielenia przez zero. \textbf{Pułapki:} pojedynczy bardzo jasny lub bardzo ciemny piksel (np. zakłócenie) wyznacza $\min$ i $\max$, więc może zepsuć normalizację całego obrazu.
+
+\funkcja{stretch\_contrast(image) -> FloatArray}{wavelets\_lab.images}
+Zwraca \kod{normalize(image) * 255}: najciemniejszy piksel staje się czarny, najjaśniejszy biały, liniowo pomiędzy. Obraz już używający pełnego zakresu $[0,255]$ nie zmienia się. Odwraca obniżenie kontrastu tylko wtedy, gdy nic nie zostało obcięte.
+
+\funkcja{gamma\_correction(image, gamma) -> FloatArray}{wavelets\_lab.images}
+Zwraca $255\,(x/255)^\gamma$, po uprzednim obcięciu wejścia do $[0,255]$. \textbf{Parametry:} \kod{gamma} -- liczba dodatnia; $\gamma<1$ rozjaśnia i zwiększa kontrast w cieniach, $\gamma>1$ przyciemnia i zwiększa kontrast w światłach, $\gamma=1$ nic nie zmienia. \textbf{Wynik:} \kod{float64} na $[0,255]$; $0$ i $255$ są punktami stałymi. \textbf{Wyjątki:} \kod{ValueError("gamma must be positive")} dla $\gamma\le0$.
+
+\funkcja{binarize(image, threshold) -> FloatArray}{wavelets\_lab.images}
+Progowanie: $255$ tam, gdzie jasność jest \emph{ściśle} większa od progu, $0$ gdzie indziej (piksel równy progowi staje się czarny). \textbf{Parametry:} \kod{threshold} na skali $[0,255]$ (w notebooku 50, 100, 150, 200). \textbf{Wynik:} \kod{float64} z wartościami $\{0,255\}$, a nie tablica logiczna. \textbf{Pułapki:} obraz musi być na skali $[0,255]$; obraz na $[0,1]$ z progiem 100 byłby cały czarny.
+
+\funkcja{mirror\_extend(image, axis=1) -> FloatArray}{wavelets\_lab.images}
+Dokleja lustrzane odbicie obrazu wzdłuż osi \kod{axis}: \kod{axis=1} w prawo (kolumny), \kod{axis=0} w dół (wiersze). \textbf{Wynik:} \kod{float64}, dwa razy większy wzdłuż \kod{axis}; dla \kod{camera} kształt \kod{(512, 1024)}. Ostatnia kolumna oryginału i pierwsza kolumna odbicia są równe, więc brak skoku na szwie.
+
+\funkcja{rectangle\_mask(shape, top\_left, bottom\_right, ramp=0) -> FloatArray}{wavelets\_lab.images}
+Buduje maskę wag w $[0,1]$. \textbf{Parametry:} \kod{shape} -- krotka \kod{(wiersze, kolumny)} maski (zwykle \kod{camera.shape}); \kod{top\_left} -- \kod{(wiersz, kolumna)} pierwszego piksela wewnątrz; \kod{bottom\_right} -- \kod{(wiersz, kolumna)} \emph{o jeden za} ostatnim pikselem wewnątrz (konwencja wycinków \kod{a[60:300, 150:400]}); \kod{ramp} -- szerokość przejścia w pikselach, \kod{0} (domyślnie) daje maskę twardą. \textbf{Wynik:} \kod{float64} kształtu \kod{shape}: 1 wewnątrz, $\max(0,1-d/\text{ramp})$ na zewnątrz, gdzie $d$ to odległość w normie maksimum. \textbf{Pułapki:} współrzędne podaje się jako (wiersz, kolumna), nie $(x,y)$; rampa leży \emph{na zewnątrz} prostokąta, więc maska łagodna jest niezerowa na obszarze większym niż prostokąt.
+
+\funkcja{apply\_mask(image, mask, background=MAX\_INTENSITY) -> FloatArray}{wavelets\_lab.images}
+Zwraca \kod{mask * image + (1 - mask) * background}. \textbf{Parametry:} \kod{image} i \kod{mask} tego samego kształtu (lub kształtów zgodnych przy rozgłaszaniu); \kod{background} -- jasność tła, domyślnie 255 (biel). \textbf{Wynik:} \kod{float64}. Dla wag spoza $[0,1]$ wynik może wyjść poza $[0,255]$ (funkcja nie obcina).
+
+\subsection{NumPy: funkcje, metody i obiekty}
+\funkcja{np.linspace(start, stop, num)}{NumPy}
+Zwraca \kod{num} równo rozłożonych liczb od \kod{start} do \kod{stop} \emph{włącznie} (w przeciwieństwie do \kod{np.arange}). Krok wynosi $(\text{stop}-\text{start})/(\text{num}-1)$; dla \kod{(0.0, 255.0, 256)} jest to dokładnie 1. Wynik: wektor \kod{float64}.
+
+\funkcja{np.asarray(a, dtype=None)}{NumPy (opisane w tygodniu 1)}
+Zamienia obiekt tablicopodobny na \kod{ndarray}, bez kopiowania, gdy to możliwe; \kod{dtype=np.float64} wymusza liczby zmiennoprzecinkowe.
+
+\funkcja{np.clip(a, a\_min, a\_max)}{NumPy (opisane w tygodniu 1)}
+Obcina wartości do przedziału $[a_{\min},a_{\max}]$, element po elemencie. Tu realizuje nasycenie przy 0 i 255 oraz ograniczenie maski łagodnej do $[0,1]$.
+
+\funkcja{a.min(), a.max()}{metody ndarray}
+Najmniejszy i największy element. W \kod{normalize} wyznaczają rozpiętość jasności. Zwracają skalar NumPy (np. \kod{np.float64(0.0)}).
+
+\funkcja{np.zeros\_like(a)}{NumPy}
+Nowa tablica zer o tym samym kształcie i typie co \kod{a}.
+
+\funkcja{x ** p}{operator potęgowania (NumPy)}
+Dla tablicy podnosi każdy element do potęgi \kod{p}. Potęga ułamkowa liczby ujemnej daje \kod{nan} (dlatego obcinamy wejście w \kod{gamma\_correction}).
+
+\funkcja{a > t}{porównanie element po elemencie}
+Porównanie tablicy z liczbą daje tablicę logiczną (\kod{dtype=bool}) tego samego kształtu. Można jej używać jako warunku w \kod{np.where} lub jako maski indeksującej.
+
+\funkcja{np.where(condition, x, y)}{NumPy}
+Wybór element po elemencie: tam, gdzie \kod{condition} jest \kod{True}, bierze \kod{x}, w przeciwnym razie \kod{y}. \kod{x} i \kod{y} mogą być liczbami lub tablicami (rozgłaszanymi do kształtu warunku). Z jednym argumentem (\kod{np.where(condition)}) zwraca natomiast indeksy elementów prawdziwych, czego tu nie używamy.
+
+\funkcja{np.flip(m, axis=None)}{NumPy}
+Odwraca kolejność elementów wzdłuż osi \kod{axis}; bez \kod{axis} odwraca wszystkie osie. Zwraca widok (bez kopiowania danych). \kod{np.flip(a, axis=1)} to \kod{a[:, ::-1]}.
+
+\funkcja{np.concatenate(arrays, axis=0)}{NumPy}
+Skleja sekwencję (listę) tablic wzdłuż istniejącej osi. Wymiary poza \kod{axis} muszą być równe, inaczej \kod{ValueError}. Uwaga na domyślne \kod{axis=0} (wiersze).
+
+\funkcja{np.arange(n)}{NumPy}
+Wektor liczb całkowitych $0,1,\dots,n-1$. Tu: numery wierszy i kolumn.
+
+\funkcja{a[:, np.newaxis], a[np.newaxis, :]}{indeksowanie ndarray}
+\kod{np.newaxis} (to samo co \kod{None}) dodaje oś długości 1. Wektor kształtu $(512,)$ staje się kolumną $(512,1)$ albo wierszem $(1,512)$. To przygotowanie do rozgłaszania.
+
+\funkcja{np.maximum(a, b)}{NumPy}
+Maksimum \emph{element po elemencie} dwóch tablic (lub tablicy i liczby), z rozgłaszaniem. Nie mylić z \kod{np.max(a)}, które zwraca jedną liczbę: największy element tablicy.
+
+\funkcja{Rozgłaszanie (broadcasting)}{reguła NumPy}
+Działanie na tablicach o kształtach $(512,1)$ i $(1,512)$ daje tablicę $(512,512)$: oś długości 1 jest ,,powielana''. Kształty porównuje się od końca; odpowiadające sobie wymiary muszą być równe albo jeden z nich musi być równy 1.
+
+\funkcja{a.astype(np.float64)}{metoda ndarray}
+Kopia tablicy w nowym typie; tu zamienia całkowite odległości na \kod{float64}, żeby dzielenie \kod{distance / ramp} dawało ułamki.
+
+\funkcja{a.ravel()}{metoda ndarray}
+Zwraca tablicę spłaszczoną do jednego wymiaru (wiersz po wierszu); jeśli to możliwe, jest to widok bez kopiowania. Obraz $512\times512$ daje wektor długości $262\,144$.
+
+\funkcja{a.shape}{atrybut ndarray}
+Krotka wymiarów, np. \kod{(512, 512)}. W notebooku przekazujemy \kod{camera.shape} do \kod{rectangle\_mask} i wypisujemy \kod{extended.shape} w tytule.
+
+\funkcja{hard[180]}{indeksowanie ndarray}
+Jeden indeks dla tablicy dwuwymiarowej wybiera cały wiersz (to samo co \kod{hard[180, :]}).
+
+\funkcja{axes.flat}{atrybut ndarray}
+Iterator po wszystkich elementach tablicy w kolejności wierszowej; dla tablicy paneli $2\times3$ daje 6 obiektów \kod{Axes} w kolejności czytania.
+
+\subsection{Matplotlib}
+\funkcja{plt.figure(figsize=(6, 6))}{matplotlib.pyplot}
+Nowa figura o rozmiarze w calach; tu kwadratowa, żeby wykres $T(x)$ miał równe skale.
+
+\funkcja{plt.plot(x, y, fmt, label=...)}{matplotlib.pyplot}
+Rysuje krzywą przez punkty $(x_i,y_i)$. Napis formatu \kod{fmt} łączy kolor i styl linii: \kod{"k--"} = czarna przerywana. \kod{label} to opis w legendzie. Kolejne wywołania rysują na tym samym panelu, a kolory zmieniają się automatycznie.
+
+\funkcja{plt.legend(), ax.legend()}{matplotlib}
+Dodaje legendę z etykietami \kod{label} wszystkich narysowanych krzywych.
+
+\funkcja{plt.xlabel, plt.ylabel}{matplotlib.pyplot}
+Podpisy osi bieżącego panelu.
+
+\funkcja{plt.hist(x, bins=64, range=(0, 255), histtype="step", label=...)}{matplotlib.pyplot}
+Liczy i rysuje histogram wartości z wektora \kod{x}. \kod{bins} -- liczba kubełków równej szerokości; \kod{range} -- przedział dzielony na kubełki (wartości spoza niego są pomijane); \kod{histtype="step"} -- tylko kontur zamiast wypełnionych słupków (kilka histogramów się nie zasłania); \kod{label} -- etykieta do legendy. Zwraca liczności, granice kubełków i obiekty graficzne (tu ignorujemy). Wymaga danych jednowymiarowych, stąd \kod{.ravel()}: macierz dałaby osobny histogram dla każdej kolumny.
+
+\funkcja{plt.subplots(nrows, ncols, figsize)}{matplotlib.pyplot (opisane w tygodniu 1)}
+Zwraca \kod{(fig, axes)}; dla siatki $2\times3$ \kod{axes} jest tablicą NumPy kształtu $(2,3)$, dla $1\times4$ wektorem, a bez argumentów pojedynczym obiektem \kod{Axes} (jak w komórce z odbiciem lustrzanym: \kod{fig, ax = plt.subplots(...)}).
+
+\funkcja{ax.plot, ax.set\_xlabel, ax.set\_ylabel, ax.set\_title}{matplotlib.axes.Axes}
+Metodyczne odpowiedniki \kod{plt.plot}, \kod{plt.xlabel} itd., działające na wskazanym panelu (tu \kod{axes[2]}, zwykły wykres obok obrazów).
+
+\funkcja{plt.tight\_layout(), plt.show()}{matplotlib.pyplot (opisane w tygodniu 1)}
+Dopasowanie odstępów między panelami i wyświetlenie figury.
+
+\subsection{Elementy języka Python}
+\funkcja{\{klucz: wartość, ...\}, d.items()}{słownik (dict)}
+Słownik przypisuje kluczom (tu: napisom z tytułami) wartości (tu: tablice). Od Pythona 3.7 zachowuje kolejność wstawiania, dlatego panele pojawiają się w kolejności wpisów. \kod{d.items()} daje pary \kod{(klucz, wartość)}; \kod{d[klucz]} pobiera wartość, jak \kod{versions[title]} w komórce histogramów.
+
+\funkcja{zip(a, b, strict=True)}{wbudowana}
+Łączy elementy dwóch sekwencji w pary. Z \kod{strict=True} (Python $\ge$ 3.10) zgłasza \kod{ValueError}, gdy sekwencje mają różne długości; bez tego nadmiar byłby po cichu pominięty. Zapis \kod{for ax, (title, image) in zip(...)} rozpakowuje jednocześnie parę i zagnieżdżoną krotkę.
+
+\funkcja{low, high = a, b}{rozpakowanie krotki}
+Przypisanie kilku zmiennych naraz.
+
+\funkcja{f"threshold \{threshold\}"}{f-string}
+Napis z wstawioną wartością wyrażenia; tu liczba w tytule panelu, a w \kod{f"... shape \{extended.shape\}"} krotka kształtu.
+
+\funkcja{tuple[int, int], float, int}{adnotacje typów}
+\kod{tuple[int, int]} to krotka dwóch liczb całkowitych (np. \kod{(60, 150)}). Adnotacje nie zmieniają działania programu, sprawdza je \kod{mypy}.
+
+\funkcja{raise ValueError("gamma must be positive")}{instrukcja}
+Zgłasza wyjątek z komunikatem, gdy argument ma niedozwoloną wartość.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Brak obcinania w \kod{scale\_intensity}: wartości powyżej 255 wyświetlą się jako białe (bo \kod{vmax=255}), ale przy zapisie do pliku lub dalszych obliczeniach dadzą błędne wyniki.
+  \item Wyświetlanie wyników w skali dopasowanej (\kod{scaled=True}): obraz przyciemniony i obraz o obniżonym kontraście wyglądają wtedy jak oryginał i nic nie widać.
+  \item Zamiana argumentów \kod{gain} i \kod{offset} w \kod{affine\_intensity} (np. \kod{affine\_intensity(x, 25, 0.8)} daje prawie cały obraz biały).
+  \item Potęgowanie bez normalizacji: \kod{x ** 0.5} zamiast \kod{255 * (x / 255) ** 0.5}; wynik leży w $[0,\sqrt{255}]\approx[0;16]$ i obraz jest prawie czarny.
+  \item Binaryzacja zwracająca tablicę logiczną (\kod{image > t}) zamiast $\{0,255\}$: \kod{show\_image} w skali stałej pokaże ją jako prawie czarną (wartości 0 i 1).
+  \item W \kod{rectangle\_mask} zapomnienie o \kod{np.newaxis}: \kod{rows} i \kod{cols} kształtu $(512,)$ dają w \kod{np.maximum} wektor zamiast macierzy.
+  \item Podanie współrzędnych prostokąta jako $(x,y)$ zamiast (wiersz, kolumna) albo traktowanie \kod{bottom\_right} jako ostatniego piksela wewnątrz (prostokąt jest wtedy o jeden piksel za mały w obu kierunkach).
+  \item \kod{np.concatenate} bez \kod{axis=axis}: domyślnie skleja wiersze, więc obraz zamiast $512\times1024$ ma kształt $1024\times512$.
+  \item \kod{plt.hist(camera)} bez \kod{.ravel()}: rysuje 512 histogramów (po jednym na kolumnę) i trwa bardzo długo.
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Które z operacji tego notebooka są odwracalne (dla \kod{camera})? (Odp.: przyciemnienie $x/1{,}2$, obniżenie kontrastu bez obcięcia, korekcja gamma i odbicie lustrzane; rozjaśnienie z nasyceniem i binaryzacja nie.)
+  \item Dla jakich jasności krzywa $\gamma=2$ zwiększa kontrast? (Odp.: $x>127{,}5$, bo $T'(x)=2x/255$.)
+  \item Jak zmieni się histogram po przekształceniu $x\mapsto255-x$ (negatyw)? (Odp.: odbije się symetrycznie względem 127,5.) Zapisz negatyw za pomocą \kod{affine\_intensity}. (Odp.: \kod{affine\_intensity(camera, -1, 255)}.)
+  \item Złóż \kod{gamma\_correction(gamma\_correction(camera, 0.5), 2.0)}. Co wyjdzie i dlaczego? (Odp.: oryginał z dokładnością do błędów zaokrągleń, bo $(u^{1/2})^2=u$ dla $u\in[0,1]$.)
+  \item Wyznacz próg, przy którym biała jest dokładnie połowa pikseli \kod{camera}. (Wskazówka: mediana jasności, \kod{np.median(camera)}; z wyników kroku 7 wiadomo, że leży nieco powyżej 150.)
+  \item Zbuduj maskę łagodną z rampą 80 i porównaj profil wzdłuż wiersza 180 z rampą 40. (Odp.: trapez o dwa razy łagodniejszych zboczach, niezerowy już od kolumny 71.)
+  \item Przedłuż obraz lustrzanie w obu kierunkach do kształtu $(1024,1024)$. (Odp.: najpierw \kod{wide = mirror\_extend(camera, axis=1)}, potem \kod{mirror\_extend(wide, axis=0)}.)
+\end{enumerate}
+
+\end{document}

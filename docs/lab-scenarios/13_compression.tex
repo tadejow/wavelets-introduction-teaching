@@ -1,0 +1,582 @@
+\documentclass[11pt]{article}
+\usepackage{scenariusz}
+\ustawzajecia{13}{Falkowa kompresja obrazów}{wavelets\_lab.compression}{notebooks/13\_compression.ipynb}
+
+\begin{document}
+\naglowek
+\sloppy
+
+\section{Cele zajęć}
+Po zajęciach student:
+\begin{itemize}
+  \item zna schemat kompresji transformatowej: transformata falkowa 2D, wyzerowanie małych współczynników (progowanie), transformata odwrotna;
+  \item zna definicję stopnia kompresji z wykładu: odsetek współczynników równych zeru wśród wszystkich współczynników;
+  \item rozumie progowanie twarde (,,keep or kill'') i miękkie (,,shrink or kill''), umie je zapisać wzorem i w NumPy oraz wie, że odpowiadają funkcji \kod{pywt.threshold};
+  \item umie wyznaczyć próg dający zadany stopień kompresji (statystyka pozycyjna modułów współczynników);
+  \item mierzy jakość kompresji współczynnikiem PSNR i rozumie, dlaczego dla transformaty ortogonalnej błąd obrazu to energia wyzerowanych współczynników;
+  \item porównuje stopnie kompresji 90\%, 95\%, 98\%, filtry db1, db3, db5 i reguły progowania;
+  \item wyjaśnia, dlaczego przy tej samej liczbie zachowanych współczynników falki wygrywają z kodowaniem pasmowym Fouriera, a dla grafiki z płaskich kwadratów najlepsza jest falka Haara;
+  \item pisze moduł \kod{wavelets\_lab.compression}.
+\end{itemize}
+
+\section{Plan zajęć}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Czas & Aktywność \\
+\midrule
+0--15 min & Teoria: schemat kompresji, stopień kompresji, progowanie twarde i miękkie, błąd a energia odrzuconych współczynników, PSNR. \\
+15--25 min & Live coding: \kod{hard\_threshold}, \kod{soft\_threshold}; notebook: wykres reguł progowania. \\
+25--45 min & Live coding: \kod{threshold\_details}, \kod{\_details}, \kod{zero\_fraction}, \kod{threshold\_for\_ratio}, \kod{compress\_image}. \\
+45--55 min & Notebook: kompresja 90\%, 95\%, 98\% i powiększenie artefaktów (db1 a db3). \\
+55--65 min & Notebook: PSNR w funkcji stopnia kompresji dla db1, db3, db5. \\
+65--73 min & Notebook: tabela filtrów i reguł progowania (twarde, miękkie, miękkie z przeskalowaniem). \\
+73--82 min & Notebook: falki a kodowanie pasmowe Fouriera. \\
+82--90 min & Ćwiczenie z obrazem \kod{checkerboard}, podsumowanie, pytania kontrolne. \\
+\bottomrule
+\end{tabularx}
+
+\section{Teoria w wersji elementarnej}
+
+\subsection{Schemat kompresji falkowej}
+Z tygodnia 12 wiemy, że dyskretna transformata falkowa 2D w trybie \kod{periodization} jest ortogonalna, a w reprezentacji falkowej zdjęcia większość współczynników jest bardzo mała. Kompresja stratna wykorzystuje to w trzech krokach:
+\begin{enumerate}
+  \item \textbf{Transformata}: $X \mapsto Y = \{cA\_J,\ (cH\_j, cV\_j, cD\_j)_{j=1}^J\}$.
+  \item \textbf{Progowanie}: współczynniki szczegółów o module mniejszym od progu $t$ zastępujemy zerem. Aproksymacji $cA\_J$ nie ruszamy (to ,,miniatura'' obrazu z prawie całą energią).
+  \item \textbf{Rekonstrukcja}: $\tilde X$ = transformata odwrotna z progowanych współczynników.
+\end{enumerate}
+Zapisać trzeba tylko niezerowe współczynniki (i ich położenie). Notebook nie zajmuje się samym zapisem do pliku; mierzy tylko, ile współczynników udało się wyzerować i jak bardzo ucierpiał obraz.
+
+\subsection{Stopień kompresji}
+Jak w notatkach do wykładu, \textbf{stopień kompresji} to
+\[
+  r = \frac{\text{liczba współczynników równych } 0}{\text{liczba wszystkich współczynników}} .
+\]
+Dla transformaty ortogonalnej liczba współczynników równa się liczbie pikseli (dla \kod{camera}: $512^2 = 262\,144$). Stopień $95\%$ oznacza więc, że zostaje $5\%$, czyli około $13\,100$ niezerowych współczynników. Ponieważ $cA\_J$ nie jest progowane, nie da się przekroczyć $r_{\max} = 1 - \frac{\#cA\_J}{N^2} = 1-4^{-J}$; dla 4 poziomów to $1-1/256\approx 99{,}61\%$.
+
+\subsection{Progowanie twarde i miękkie}
+Dla progu $t\ge 0$:
+\[
+  T_{\text{hard}}(x) = \begin{cases} x, & |x|\ge t,\\ 0, & |x|<t,\end{cases}
+  \qquad
+  T_{\text{soft}}(x) = \operatorname{sign}(x)\max(|x|-t,\,0) = \begin{cases} x-t, & x\ge t,\\ 0, & |x|<t,\\ x+t, & x\le -t.\end{cases}
+\]
+Progowanie twarde zachowuje duże współczynniki bez zmian, ale ma skok w $\pm t$ (,,zostaw albo zabij''). Progowanie miękkie jest ciągłe, ale \emph{każdy} zachowany współczynnik zmniejsza o $t$ (,,zmniejsz albo zabij''). Obie funkcje są w PyWavelets jako \kod{pywt.threshold(x, t, "hard")} i \kod{pywt.threshold(x, t, "soft")}.
+
+\subsection{Próg dla zadanego stopnia kompresji}
+Chcemy wyzerować $K=\lceil rN^2\rceil$ współczynników. Ponieważ progujemy tylko szczegóły, sortujemy moduły wszystkich szczegółów rosnąco, $|d|_{(1)}\le|d|_{(2)}\le\dots$, i bierzemy próg $t = |d|_{(K)}$, czyli $K$-tą najmniejszą wartość (statystyka pozycyjna). Wtedy zera dostają wszystkie współczynniki o module mniejszym od $t$. Dla \kod{camera}, db3, 4 poziomów progi wynoszą około $18{,}0$ dla $90\%$, $29{,}2$ dla $95\%$ i $57{,}7$ dla $98\%$.
+
+\subsection{Błąd kompresji a energia odrzuconych współczynników}
+Transformata $\mathcal W$ jest ortogonalna, więc $\|X-\tilde X\|_F = \|\mathcal W X - \mathcal W\tilde X\|_F$: błąd obrazu jest równy błędowi współczynników. Stąd:
+\begin{itemize}
+  \item przy progowaniu \textbf{twardym} $\|X-\tilde X\|_F^2 = \sum_{|d|<t} d^2$, czyli energia wyzerowanych współczynników. Zerowanie najmniejszych jest więc najlepszym możliwym wyborem współczynników do odrzucenia;
+  \item przy progowaniu \textbf{miękkim} dochodzi jeszcze $t^2$ za \emph{każdy} zachowany współczynnik szczegółów: $\|X-\tilde X\|_F^2 = \sum_{|d|<t} d^2 + t^2\cdot\#\{|d|\ge t\}$. Dlatego przy tej samej liczbie zer miękkie progowanie ma zawsze mniejszy PSNR.
+\end{itemize}
+Te wzory sprawdziliśmy numerycznie przy przygotowaniu zajęć (\kod{camera}, db3, 4 poziomy, $95\%$): energia błędu obrazu i energia wyzerowanych współczynników są równe, a PSNR policzony z nich zgadza się z \kod{filters.psnr}.
+
+\subsection{Jakość: MSE i PSNR}
+Średni błąd kwadratowy i szczytowy stosunek sygnału do szumu (tydzień 3):
+\[
+  \mathrm{MSE} = \frac{1}{MN}\sum_{m,n}\bigl(X_{mn}-\tilde X_{mn}\bigr)^2,\qquad
+  \mathrm{PSNR} = 10\log_{10}\frac{255^2}{\mathrm{MSE}}\ \text{[dB]}.
+\]
+Większy PSNR to lepsza jakość; $+6$ dB to mniej więcej dwa razy mniejsza amplituda błędu. Dla zdjęć około 30 dB to jakość ,,dobra'', a powyżej około 40 dB różnice są zwykle niewidoczne.
+
+\subsection{Przeskalowanie po progowaniu miękkim}
+Miękkie progowanie obniża kontrast: największy szczegół $M=\max|d|$ maleje do $M-t$. Notatki proponują poprawkę: pomnożyć wszystkie szczegóły po progowaniu przez $\frac{M}{M-t}$, żeby największy wrócił do $M$. Gdy $t$ jest małe w porównaniu z $M$, czynnik jest bliski 1 (dla \kod{camera}, db3, $95\%$: $M\approx 1035$, $t\approx 29{,}2$, czynnik $\approx 1{,}029$), więc poprawka jest niewielka.
+
+\subsection{Dlaczego falki, a nie pasmo częstotliwości?}
+Kodowanie pasmowe Fouriera z tygodnia 6 zawsze zostawia ten sam kwadrat niskich częstotliwości, niezależnie od obrazu. Każda krawędź potrzebuje wysokich częstotliwości \emph{w całym obrazie}, więc po ich odcięciu obraz jest rozmyty wszędzie i pojawiają się oscylacje (efekt Gibbsa). Progowanie falkowe jest \emph{adaptacyjne}: zostawia duże współczynniki tam, gdzie są, czyli przy krawędziach, a współczynnik falkowy dotyczy tylko małego fragmentu obrazu.
+
+\subsection{Który filtr wybrać?}
+Falka Haara (db1) jest stała na kawałkach. Obraz złożony z płaskich obszarów o prostych krawędziach ma w bazie Haara bardzo mało niezerowych szczegółów, a po kompresji widać ,,schodki'' (bloki). Dłuższe falki (db3, db5) mają więcej momentów zanikających i lepiej opisują gładkie przejścia, ale każdą ostrą krawędź rozmywają na więcej współczynników, a przy obcięciu dają oscylacje. Zdjęcie ma i gładkie obszary, i krawędzie, i teksturę, więc różnice między filtrami są małe.
+
+\begin{zycie}[: zdjęcie wysłane komunikatorem]
+Komunikator wysyłający zdjęcie ,,w niskiej jakości'' robi to samo co suwak \kod{ratio} w notebooku: im większy stopień kompresji, tym mniej liczb trzeba przesłać, a obraz najpierw traci drobną teksturę (trawa przy $95\%$), a dopiero potem kontury (artefakty przy krawędziach przy $98\%$). Postać fotografa jest rozpoznawalna nawet przy $98\%$ zer, czyli przy $50$ razy mniejszej liczbie współczynników.
+\end{zycie}
+
+\begin{zycie}[: ,,pikseloza'' a rozmycie]
+Powiększony fragment z sekcji ,,A closer look at the artefacts'' pokazuje dwa rodzaje zniekształceń znanych z mocno skompresowanych obrazów w internecie: kwadratowe bloki (db1, falka stała na kawałkach) oraz miękkie rozmycie z lekkimi ,,falami'' przy krawędziach (db3). Oko zwykle łatwiej akceptuje to drugie.
+\end{zycie}
+
+\begin{zycie}[: zrzut ekranu i grafika komputerowa]
+Ćwiczenie z obrazem \kod{checkerboard} odpowiada kompresji grafiki komputerowej: zrzutu ekranu, schematu, planszy gry. Takie obrazy składają się z jednolitych pól o ostrych brzegach i falka Haara opisuje je prawie bezbłędnie (PSNR prawie 80 dB przy $90\%$ zer), podczas gdy gładkie falki ,,dzwonią'' na każdej krawędzi.
+\end{zycie}
+
+\section{Przebieg zajęć krok po kroku}
+
+\subsection{Krok 1: nagłówek modułu \kod{compression.py}}
+\begin{lstlisting}
+"""Thresholding and wavelet image compression (week 13).
+
+The compression ratio follows the lecture notes: the percentage of wavelet
+coefficients set to zero among all coefficients (equal to the number of
+pixels for an orthogonal transform).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from wavelets_lab.dwt import decompose_image, reconstruct_image
+
+FloatArray = NDArray[np.float64]
+Coefficients2D = list[FloatArray | tuple[FloatArray, FloatArray, FloatArray]]
+\end{lstlisting}
+Do omówienia: moduł korzysta z funkcji napisanych w tygodniu 12 (\kod{decompose\_image}, \kod{reconstruct\_image}), importowanych bezpośrednio z \kod{wavelets\_lab.dwt}. \kod{Coefficients2D} to alias typu dla formatu \kod{[cA\_J, (cH\_J, cV\_J, cD\_J), ...]}; skraca adnotacje we wszystkich funkcjach.
+
+\subsection{Krok 2: reguły progowania w module}
+\begin{lstlisting}
+def hard_threshold(x: ArrayLike, threshold: float) -> FloatArray:
+    """Set to zero every value with ``|x| < threshold``."""
+    values = np.asarray(x, dtype=np.float64)
+    return np.where(np.abs(values) >= threshold, values, 0.0)
+
+
+def soft_threshold(x: ArrayLike, threshold: float) -> FloatArray:
+    """Shrink every value towards zero by ``threshold``."""
+    values = np.asarray(x, dtype=np.float64)
+    return np.asarray(
+        np.sign(values) * np.maximum(np.abs(values) - threshold, 0.0),
+        dtype=np.float64,
+    )
+\end{lstlisting}
+Do omówienia: obie funkcje działają element po elemencie na tablicy dowolnego kształtu, bez pętli. \kod{np.where(warunek, a, b)} wybiera z \kod{a} tam, gdzie warunek jest prawdziwy, i z \kod{b} gdzie indziej. W miękkim progowaniu \kod{np.maximum(..., 0.0)} obcina ujemne różnice do zera, a \kod{np.sign} przywraca znak. Wartość dokładnie równa progowi zostaje zachowana przy progowaniu twardym (warunek \kod{>=}), a przy miękkim daje 0; tak samo działa \kod{pywt.threshold}.
+
+\subsection{Krok 3: notebook, importy i wykres reguł progowania}
+\begin{lstlisting}
+import matplotlib.pyplot as plt
+import numpy as np
+
+from wavelets_lab import compression, filters, fourier, images
+\end{lstlisting}
+\begin{lstlisting}
+x = np.linspace(-3.0, 3.0, 601)
+plt.figure(figsize=(6, 5))
+plt.plot(x, x, "k:", label="identity")
+plt.plot(x, compression.hard_threshold(x, 1.0), label="hard")
+plt.plot(x, compression.soft_threshold(x, 1.0), label="soft")
+plt.xlabel("coefficient before thresholding")
+plt.ylabel("coefficient after thresholding")
+plt.legend()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Czarna kropkowana przekątna (identyczność) i dwie krzywe. Obie są zerem na $[-1,1]$. Krzywa ,,hard'' poza tym przedziałem pokrywa się z przekątną i ma skoki w $\pm1$ (linia łącząca wygląda na pionową, bo \kod{plt.plot} łączy sąsiednie punkty siatki co $0{,}01$). Krzywa ,,soft'' jest ciągła, równoległa do przekątnej i przesunięta o 1 w stronę zera.
+\end{oczekiwane}
+\begin{pytanie}
+Która reguła jest funkcją ciągłą, a która zachowuje duże współczynniki bez zmian? Czy można mieć obie cechy naraz? (Odpowiedź: miękka jest ciągła, twarda zachowuje duże wartości. Obu naraz nie da się mieć: funkcja równa 0 na $(-t,t)$ i równa $x$ dla $|x|\ge t$ musi mieć skok w $\pm t$, bo tam $x=\pm t\neq 0$.)
+\end{pytanie}
+
+\subsection{Krok 4: progowanie współczynników 2D i liczenie zer}
+\begin{lstlisting}
+def threshold_details(
+    coefficients: Coefficients2D, threshold: float, mode: str = "hard"
+) -> Coefficients2D:
+    """Threshold the detail subbands of a 2D DWT, keeping the approximation."""
+    rules = {"hard": hard_threshold, "soft": soft_threshold}
+    if mode not in rules:
+        raise ValueError("mode must be 'hard' or 'soft'")
+    rule = rules[mode]
+    result: Coefficients2D = [np.asarray(coefficients[0], dtype=np.float64)]
+    for bands in coefficients[1:]:
+        h_band, v_band, d_band = bands
+        result.append(
+            (rule(h_band, threshold), rule(v_band, threshold), rule(d_band, threshold))
+        )
+    return result
+
+
+def _details(coefficients: Coefficients2D) -> FloatArray:
+    return np.concatenate(
+        [np.ravel(band) for bands in coefficients[1:] for band in bands]
+    )
+
+
+def zero_fraction(coefficients: Coefficients2D) -> float:
+    """Return the fraction of all coefficients that are exactly zero."""
+    approximation = np.ravel(coefficients[0])
+    details = _details(coefficients)
+    zeros = np.count_nonzero(approximation == 0) + np.count_nonzero(details == 0)
+    return float(zeros / (approximation.size + details.size))
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item Słownik \kod{rules} odwzorowuje nazwę reguły na \emph{funkcję} (funkcje w Pythonie są zwykłymi obiektami). Nieznana nazwa daje czytelny \kod{ValueError} zamiast \kod{KeyError}.
+  \item Wynik ma ten sam format co wejście, więc można go od razu podać do \kod{reconstruct\_image}. Nowa lista nie zmienia listy wejściowej.
+  \item \kod{\_details} skleja wszystkie szczegóły w jeden wektor tak samo jak sekcja ,,Sparsity'' w tygodniu 12, ale bez aproksymacji.
+  \item \kod{np.count\_nonzero(a == 0)} liczy elementy równe zeru (liczy wartości \kod{True} w tablicy logicznej). Liczymy zera w aproksymacji i w szczegółach, a dzielimy przez liczbę wszystkich współczynników, zgodnie z definicją stopnia kompresji.
+\end{itemize}
+
+\subsection{Krok 5: próg dla zadanego stopnia kompresji}
+\begin{lstlisting}
+def threshold_for_ratio(coefficients: Coefficients2D, ratio: float) -> float:
+    """Find the threshold that zeroes the given fraction of all coefficients."""
+    if not 0.0 <= ratio < 1.0:
+        raise ValueError("ratio must be in [0, 1)")
+    details = np.sort(np.abs(_details(coefficients)))
+    total = details.size + np.size(coefficients[0])
+    count = min(int(np.ceil(ratio * total)), details.size)
+    if count == 0:
+        return 0.0
+    return float(details[count - 1])
+\end{lstlisting}
+Do omówienia: \kod{count} to liczba współczynników do wyzerowania, $K=\lceil r\cdot\text{total}\rceil$, ale nie więcej niż liczba szczegółów (aproksymacji nie zerujemy). Próg to $K$-ty najmniejszy moduł: indeks \kod{count - 1}, bo Python liczy od zera. Zapis \kod{0.0 <= ratio < 1.0} to porównanie łańcuchowe (oba warunki naraz). Dla \kod{ratio = 0} próg wynosi 0 i nic nie jest zerowane.
+\begin{pytanie}
+Co się stanie dla \kod{ratio = 0.999} przy 4 poziomach? (Odpowiedź: \kod{count} zostanie obcięte do liczby szczegółów, próg będzie największym modułem szczegółu i osiągnięty stopień wyniesie około $99{,}61\%$, czyli $1-1/256$, a nie $99{,}9\%$; sprawdzone przy przygotowaniu zajęć.)
+\end{pytanie}
+
+\subsection{Krok 6: cała kompresja w jednej funkcji}
+\begin{lstlisting}
+def compress_image(
+    image: ArrayLike,
+    ratio: float,
+    wavelet: str = "db2",
+    level: int = 4,
+    mode: str = "hard",
+    rescale: bool = False,
+) -> tuple[FloatArray, float]:
+    """Compress an image by thresholding its 2D DWT and reconstruct it."""
+    coefficients = decompose_image(image, wavelet, level)
+    threshold = threshold_for_ratio(coefficients, ratio)
+    compressed = threshold_details(coefficients, threshold, mode)
+    if rescale and mode == "soft":
+        largest = float(np.max(np.abs(_details(coefficients))))
+        if largest > threshold:
+            factor = largest / (largest - threshold)
+            compressed = (
+                [compressed[0]]
+                + [
+                    tuple(np.asarray(band) * factor for band in bands)  # type: ignore[misc]
+                    for bands in compressed[1:]
+                ]
+            )
+    achieved = zero_fraction(compressed)
+    return reconstruct_image(compressed, wavelet), achieved
+\end{lstlisting}
+Do omówienia:
+\begin{itemize}
+  \item Kolejność: transformata $\to$ próg $\to$ progowanie $\to$ (opcjonalnie przeskalowanie) $\to$ liczenie zer $\to$ rekonstrukcja. Funkcja zwraca parę: obraz i \emph{osiągnięty} stopień kompresji.
+  \item Przeskalowanie działa tylko przy \kod{mode="soft"}; przy \kod{"hard"} argument \kod{rescale} jest ignorowany. $M$ (\kod{largest}) liczymy z szczegółów \emph{przed} progowaniem. Warunek \kod{largest > threshold} chroni przed dzieleniem przez zero.
+  \item \kod{tuple(... for band in bands)} buduje krotkę z wyrażenia generatorowego; komentarz \kod{\# type: ignore[misc]} wycisza tylko ostrzeżenie \kod{mypy} o długości krotki.
+  \item Mnożenie przez czynnik nie zmienia liczby zer, więc \kod{zero\_fraction} można liczyć po przeskalowaniu.
+  \item Rekonstrukcja nie jest obcinana do $[0,255]$: dla $98\%$ zer wartości wychodzą od około $-20$ do około $298$. Przy wyświetlaniu w skali stałej \kod{show\_image} i tak pokaże je jako czerń i biel.
+\end{itemize}
+
+\subsection{Krok 7: notebook, trzy stopnie kompresji}
+\begin{lstlisting}
+camera = images.load_test_image("camera")
+fig, axes = plt.subplots(1, 3, figsize=(16, 5.5))
+for ax, ratio in zip(axes, (0.90, 0.95, 0.98), strict=True):
+    result, achieved = compression.compress_image(camera, ratio, "db3", 4)
+    images.show_image(
+        result,
+        f"{achieved:.1%} zeros, PSNR {filters.psnr(camera, result):.1f} dB",
+        ax=ax,
+    )
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+\begin{oczekiwane}
+Trzy panele z tytułami \kod{90.0\% zeros, PSNR 34.4 dB}, \kod{95.0\% zeros, PSNR 31.2 dB}, \kod{98.0\% zeros, PSNR 28.2 dB}. Przy $90\%$ obraz jest praktycznie nie do odróżnienia od oryginału; przy $95\%$ trawa traci drobną fakturę; przy $98\%$ trawa jest wygładzona, a przy krawędziach (płaszcz, statyw, budynki) widać plamy i ,,obwódki'', ale scena jest w pełni rozpoznawalna.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego przy $95\%$ zer PSNR jest wciąż ponad 30 dB? (Odpowiedź: wyzerowane współczynniki są małe, a błąd obrazu to dokładnie ich energia (ortogonalność). Z tygodnia 12 wiemy, że kilka procent największych współczynników niesie ponad $99\%$ energii.)
+\end{pytanie}
+
+\subsection{Krok 8: artefakty z bliska}
+\begin{lstlisting}
+detail = (slice(60, 188), slice(200, 328))
+versions = {"original": camera}
+for name in ("db1", "db3"):
+    versions[f"98% zeros, {name}"] = compression.compress_image(camera, 0.98, name, 4)[
+        0
+    ]
+fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+for ax, (title, image) in zip(axes, versions.items(), strict=True):
+    images.show_image(image[detail], title, ax=ax)
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{detail} to krotka dwóch wycinków (wiersze 60--187, kolumny 200--327); \kod{image[detail]} to to samo co \kod{image[60:188, 200:328]}. Indeks \kod{[0]} wybiera z pary zwróconej przez \kod{compress\_image} sam obraz. Słownik \kod{versions} zachowuje kolejność dodawania, więc panele są w kolejności: oryginał, db1, db3.
+\begin{oczekiwane}
+Trzy panele $128\times128$ (głowa fotografa i kamera). db1: wyraźne kwadratowe bloki różnej wielkości, zwłaszcza we włosach i na twarzy, krawędzie schodkowe. db3: obraz gładki, lekko rozmyty, z delikatnymi falami (dzwonieniem) wzdłuż krawędzi kamery i konturu głowy. Ten drugi typ zniekształceń zwykle wygląda naturalniej.
+\end{oczekiwane}
+\begin{pytanie}
+Skąd bloki właśnie przy db1? (Odpowiedź: funkcje bazowe Haara są stałe na kwadratach $2^j\times2^j$. Po usunięciu większości szczegółów obraz jest sumą niewielu takich funkcji, więc jest stały na kwadratach, a widać to jako bloki.)
+\end{pytanie}
+
+\subsection{Krok 9: jakość w funkcji stopnia kompresji}
+\begin{lstlisting}
+ratios = [0.5, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99]
+plt.figure(figsize=(8, 4.5))
+for name in ("db1", "db3", "db5"):
+    quality = [
+        filters.psnr(camera, compression.compress_image(camera, r, name, 4)[0])
+        for r in ratios
+    ]
+    plt.plot(np.array(ratios) * 100, quality, "o-", label=name)
+plt.xlabel("compression ratio (zero coefficients) [%]")
+plt.ylabel("PSNR [dB]")
+plt.legend()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{np.array(ratios) * 100} zamienia listę na tablicę, żeby pomnożyć wszystkie elementy (lista razy 100 powieliłaby listę 100 razy!). Format \kod{"o-"} to kółka połączone linią. Komórka wywołuje \kod{compress\_image} 21 razy, więc liczy się kilka sekund.
+\begin{oczekiwane}
+Trzy prawie pokrywające się malejące krzywe. Wartości z przygotowania zajęć (PSNR w dB):
+\begin{center}
+\begin{tabular}{lrrrrrrr}
+\toprule
+falka & 50\% & 70\% & 80\% & 90\% & 95\% & 98\% & 99\% \\
+\midrule
+db1 & 54.86 & 45.37 & 39.76 & 34.18 & 30.89 & 27.87 & 25.73 \\
+db3 & 55.26 & 45.52 & 40.00 & 34.38 & 31.16 & 28.23 & 26.10 \\
+db5 & 54.91 & 45.12 & 39.70 & 34.18 & 30.99 & 28.07 & 25.97 \\
+\bottomrule
+\end{tabular}
+\end{center}
+db3 jest w każdym punkcie najlepsza, ale różnice to tylko dziesiąte części decybela.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego krzywa spada coraz szybciej przy dużych stopniach kompresji? (Odpowiedź: przy małym $r$ zerujemy współczynniki prawie zerowe, które nic nie wnoszą. Przy $r$ bliskim 1 zaczynamy zerować coraz większe współczynniki, a energia odrzuconych rośnie szybko.)
+\end{pytanie}
+
+\subsection{Krok 10: filtry i reguły progowania}
+\begin{lstlisting}
+for name in ("db1", "db3", "db5"):
+    for mode, rescale in (("hard", False), ("soft", False), ("soft", True)):
+        result, _ = compression.compress_image(camera, 0.95, name, 4, mode, rescale)
+        psnr = filters.psnr(camera, result)
+        print(f"{name} {mode:4s} rescale={rescale!s:5s} PSNR {psnr:.2f} dB")
+\end{lstlisting}
+\begin{oczekiwane}
+\begin{lstlisting}[language={}]
+db1 hard rescale=False PSNR 30.89 dB
+db1 soft rescale=False PSNR 28.35 dB
+db1 soft rescale=True  PSNR 28.49 dB
+db3 hard rescale=False PSNR 31.16 dB
+db3 soft rescale=False PSNR 28.63 dB
+db3 soft rescale=True  PSNR 28.78 dB
+db5 hard rescale=False PSNR 30.99 dB
+db5 soft rescale=False PSNR 28.46 dB
+db5 soft rescale=True  PSNR 28.60 dB
+\end{lstlisting}
+Dla każdej falki progowanie twarde jest najlepsze (o około $2{,}5$ dB). Przeskalowanie poprawia progowanie miękkie tylko o około $0{,}15$ dB, bo czynnik $M/(M-t)$ jest bliski 1 (około $1{,}03$ dla db3) i nie odrabia straty.
+\end{oczekiwane}
+\begin{pytanie}
+Wyjaśnij ilościowo stratę progowania miękkiego dla db3. (Odpowiedź: przy $95\%$ zostaje $12\,084$ niezerowych szczegółów, a $t\approx29{,}2$. Miękkie progowanie dokłada do energii błędu około $t^2\cdot12\,084\approx10^7$, czyli prawie tyle samo, ile wynosi energia odrzuconych współczynników (około $1{,}3\cdot10^7$). Błąd prawie się podwaja, a $10\log_{10}2\approx 3$ dB; wyszło $31{,}16-28{,}63=2{,}53$ dB.)
+\end{pytanie}
+Uwaga do formatowania: \kod{\{mode:4s\}} wyrównuje napis do szerokości 4, a \kod{\{rescale!s:5s\}} najpierw zamienia wartość logiczną na tekst (\kod{!s}), a potem dopełnia do 5 znaków, dlatego \kod{True} ma za sobą dodatkową spację.
+
+\subsection{Krok 11: falki a kodowanie pasmowe Fouriera}
+\begin{lstlisting}
+fourier_result, kept = fourier.band_code(camera, 56)
+wavelet_result, achieved = compression.compress_image(camera, 1 - kept, "db3", 4)
+fig, axes = plt.subplots(1, 2, figsize=(12, 6))
+psnr_fourier = filters.psnr(camera, fourier_result)
+psnr_wavelet = filters.psnr(camera, wavelet_result)
+title_fourier = f"Fourier: kept {kept:.1%}, PSNR {psnr_fourier:.1f} dB"
+title_wavelet = f"wavelets: kept {1 - achieved:.1%}, PSNR {psnr_wavelet:.1f} dB"
+images.show_image(fourier_result, title_fourier, ax=axes[0])
+images.show_image(wavelet_result, title_wavelet, ax=axes[1])
+plt.tight_layout()
+plt.show()
+\end{lstlisting}
+Do omówienia: \kod{band\_code(camera, 56)} zostawia kwadrat $112\times112$ współczynników DFT wokół zerowej częstotliwości, czyli $112^2/512^2\approx 4{,}79\%$. Tę samą liczbę zachowanych współczynników zadajemy kompresji falkowej przez \kod{1 - kept}.
+\begin{oczekiwane}
+Tytuły \kod{Fourier: kept 4.8\%, PSNR 25.8 dB} oraz \kod{wavelets: kept 4.8\%, PSNR 31.0 dB}. Obraz Fouriera jest rozmyty w całości, z widocznymi oscylacjami (prążkami) wokół konturów fotografa i na niebie. Obraz falkowy ma ostre kontury statywu i budynków; różnica ponad 5 dB oznacza mniej więcej dwukrotnie mniejszą amplitudę błędu.
+\end{oczekiwane}
+\begin{pytanie}
+Dlaczego falki wygrywają, skoro obie metody zostawiają tyle samo liczb? (Odpowiedź: kodowanie pasmowe zawsze zostawia te same niskie częstotliwości, a wysokie częstotliwości potrzebne krawędziom są usuwane z całego obrazu. Progowanie falkowe wybiera największe współczynniki tam, gdzie są, czyli przy krawędziach; każdy z nich opisuje tylko mały fragment obrazu.)
+\end{pytanie}
+
+\subsection{Krok 12: ćwiczenie, grafika komputerowa}
+\begin{lstlisting}
+checker = images.load_test_image("checkerboard")
+for name in ("db1", "db3", "db5"):
+    result, _ = compression.compress_image(checker, 0.90, name, 3)
+    print(f"{name}: PSNR {filters.psnr(checker, result):.2f} dB at 90% zeros")
+\end{lstlisting}
+\begin{oczekiwane}
+\begin{lstlisting}[language={}]
+db1: PSNR 79.84 dB at 90% zeros
+db3: PSNR 27.55 dB at 90% zeros
+db5: PSNR 26.23 dB at 90% zeros
+\end{lstlisting}
+Obraz ma $200\times200$ pikseli ($200/8=25$, więc 3 poziomy są możliwe). Przy $90\%$ zer db1 daje rekonstrukcję praktycznie dokładną, a db3 i db5 o ponad 50 dB gorszą.
+\end{oczekiwane}
+Zadanie z notebooka: sprawdzić $95\%$ i $98\%$. Wyniki z przygotowania zajęć (PSNR w dB):
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+stopień & db1 & db3 & db5 \\
+\midrule
+90\% & 79.84 & 27.55 & 26.23 \\
+95\% & 26.77 & 21.51 & 20.63 \\
+98\% & 14.67 & 15.49 & 15.42 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{pytanie}
+Dlaczego db1 wygrywa tak wyraźnie przy $90\%$, a przy $98\%$ już nie? (Odpowiedź: obraz składa się z płaskich kwadratów, więc w bazie Haara szczegóły są niezerowe tylko tam, gdzie krawędź kwadratu wypada wewnątrz nośnika funkcji Haara. Przy przygotowaniu zajęć wyszło $3391$ niezerowych szczegółów na $39\,375$, plus $625$ współczynników $cA\_3$, czyli około $10\%$ wszystkich: przy $90\%$ zer zostają wszystkie potrzebne współczynniki. Przy $95\%$ i $98\%$ trzeba wyzerować także ważne współczynniki krawędzi; wtedy błąd jest duży dla każdej falki, a przewaga db1 maleje albo znika.)
+\end{pytanie}
+\begin{pytanie}
+Czym różni się ten wynik od zdjęcia \kod{camera}? (Odpowiedź: na zdjęciu są gładkie przejścia i tekstura, gdzie przydają się momenty zanikające dłuższych falek, więc filtry różnią się tylko o dziesiąte części dB. Grafika z płaskich pól jest idealnie dopasowana do falki stałej na kawałkach.)
+\end{pytanie}
+
+\section{Słownik funkcji, klas i pakietów}
+
+\subsection{Pakiety}
+\begin{description}[style=nextline]
+  \item[NumPy (\kod{import numpy as np})] Tablice i operacje element po elemencie (opisane w tygodniu 1).
+  \item[PyWavelets (\kod{import pywt})] Używany pośrednio przez \kod{wavelets\_lab.dwt} (\kod{wavedec2}, \kod{waverec2}, tydzień 12). Zawiera też funkcję \kod{pywt.threshold}, z którą porównujemy własne reguły progowania.
+  \item[Matplotlib (\kod{import matplotlib.pyplot as plt})] Wykresy i panele z obrazami.
+  \item[\kod{wavelets\_lab}] Dziś moduły \kod{compression} (nowy), \kod{dwt} (tydzień 12), \kod{filters} (PSNR, tydzień 3), \kod{fourier} (kodowanie pasmowe, tydzień 6) i \kod{images} (tydzień 1).
+\end{description}
+
+\subsection{NumPy}
+\funkcja{np.where(warunek, a, b)}{NumPy}
+Tablica, w której na pozycjach z \kod{True} stoi element z \kod{a}, a na pozostałych z \kod{b}. Argumenty są rozgłaszane, więc \kod{b} może być liczbą (\kod{0.0}). Z jednym argumentem \kod{np.where(warunek)} zwraca indeksy elementów \kod{True}: to inna, często mylona forma.
+
+\funkcja{np.sign(x)}{NumPy}
+Znak element po elemencie: $-1$, $0$ lub $1$ (dla \kod{float}: $-1.0$, $0.0$, $1.0$). Dla $x=0$ daje 0, więc \kod{soft\_threshold(0, t)} daje 0.
+
+\funkcja{np.maximum(a, b)}{NumPy}
+Większa z dwóch wartości element po elemencie (z rozgłaszaniem). Nie mylić z \kod{np.max(a)}, która zwraca największy element jednej tablicy.
+
+\funkcja{np.max(a), np.abs(a)}{NumPy}
+Największy element tablicy i moduł element po elemencie; \kod{np.max(np.abs(d))} to $M$ w poprawce $M/(M-t)$.
+
+\funkcja{np.sort(a)}{NumPy}
+Posortowana rosnąco kopia tablicy (algorytm quicksort/introsort, $O(n\log n)$). Tu sortujemy około $261\,000$ modułów szczegółów.
+
+\funkcja{np.ceil(x)}{NumPy}
+Sufit: najmniejsza liczba całkowita $\ge x$, ale wynik jest typu \kod{float}; dlatego w kodzie jest \kod{int(np.ceil(...))}.
+
+\funkcja{np.size(a)}{NumPy}
+Liczba elementów; działa też na listach i obiektach, które nie są jeszcze tablicą (w przeciwieństwie do atrybutu \kod{a.size}).
+
+\funkcja{np.ravel(a), np.concatenate(lista)}{NumPy}
+Spłaszczenie do 1D i sklejenie listy wektorów w jeden (opisane w tygodniu 12).
+
+\funkcja{np.count\_nonzero(a)}{NumPy}
+Liczba elementów różnych od zera (dla tablicy logicznej: liczba \kod{True}). \kod{np.count\_nonzero(a == 0)} liczy zera. Zwraca liczbę całkowitą.
+
+\funkcja{np.linspace(start, stop, num)}{NumPy}
+\kod{num} równo rozłożonych punktów od \kod{start} do \kod{stop} \emph{włącznie}; \kod{np.linspace(-3, 3, 601)} ma krok $0{,}01$.
+
+\funkcja{np.array(lista)}{NumPy}
+Tworzy nową tablicę z listy (zawsze kopiuje, w przeciwieństwie do \kod{np.asarray}). Potrzebne, by pomnożyć wszystkie elementy przez 100.
+
+\funkcja{np.asarray(x, dtype=np.float64)}{NumPy}
+Zamiana na tablicę \kod{float64} bez zbędnego kopiowania (opisane w tygodniu 1); pierwsza linia funkcji progujących.
+
+\subsection{PyWavelets}
+\funkcja{pywt.threshold(data, value, mode="soft", substitute=0)}{PyWavelets}
+Progowanie element po elemencie. \kod{mode}: \kod{"soft"} ($\operatorname{sign}(x)\max(|x|-t,0)$), \kod{"hard"} ($x$ dla $|x|\ge t$, inaczej \kod{substitute}), a także \kod{"garrote"} (nieujemna garota) oraz \kod{"greater"} i \kod{"less"} (zerowanie wartości mniejszych lub większych od progu, ze znakiem). \kod{substitute} to wartość wstawiana zamiast wyzerowanych (domyślnie 0). Uwaga na kolejność: domyślny tryb to \kod{"soft"}, nie \kod{"hard"}. Nasze \kod{hard\_threshold} i \kod{soft\_threshold} dają dokładnie ten sam wynik co \kod{pywt.threshold} z \kod{"hard"} i \kod{"soft"} (sprawdzone na siatce z kroku 3).
+
+\funkcja{pywt.wavedec2, pywt.waverec2}{PyWavelets (opisane w tygodniu 12)}
+Wielopoziomowa transformata 2D i jej odwrotność, wywoływane wewnątrz \kod{decompose\_image} i \kod{reconstruct\_image} z \kod{mode="periodization"}. Wynik \kod{wavedec2} to lista \kod{[cA\_J, (cH\_J, cV\_J, cD\_J), ..., (cH\_1, cV\_1, cD\_1)]}; \kod{waverec2} przyjmuje listę w tym formacie także po progowaniu (z dużą liczbą zer).
+
+\subsection{Matplotlib}
+\funkcja{plt.plot(x, y, fmt, label=...)}{matplotlib.pyplot}
+Łamana przez punkty $(x_i,y_i)$. Napis formatu \kod{fmt} łączy kolor, znacznik i styl linii: \kod{"k:"} to czarna linia kropkowana, \kod{"o-"} kółka połączone linią ciągłą. \kod{label} to tekst legendy.
+
+\funkcja{plt.legend(), plt.xlabel, plt.ylabel, plt.figure, plt.subplots, plt.tight\_layout, plt.show}{matplotlib.pyplot}
+Legenda, podpisy osi, figury i panele (opisane w tygodniach 1 i 12).
+
+\subsection{Elementy języka Python}
+\funkcja{slice(a, b)}{wbudowana}
+Obiekt wycinka odpowiadający zapisowi \kod{a:b} (indeksy $a,\dots,b-1$). Krotka dwóch wycinków indeksuje tablicę 2D: \kod{image[(slice(60, 188), slice(200, 328))]} = \kod{image[60:188, 200:328]}. Pozwala zapisać fragment raz w zmiennej i użyć wielokrotnie.
+
+\funkcja{słownik funkcji: \{"hard": hard\_threshold, ...\}}{dict}
+Funkcje są obiektami, więc można je trzymać w słowniku i wybierać po nazwie: \kod{rule = rules[mode]}, potem \kod{rule(x, t)}. Operator \kod{in} sprawdza, czy klucz istnieje.
+
+\funkcja{d.items()}{metoda dict}
+Pary \kod{(klucz, wartość)} w kolejności dodawania (gwarantowanej od Pythona 3.7). W pętli rozpakowujemy je jako \kod{(title, image)}.
+
+\funkcja{tuple(wyrażenie generatorowe)}{wbudowana}
+\kod{tuple(f(b) for b in bands)} tworzy krotkę z kolejnych wyników; tak powstają przeskalowane trójki podpasm.
+
+\funkcja{lista1 + lista2}{operator na listach}
+Sklejenie list (nowa lista). Uwaga: \kod{lista * 100} powiela listę, a nie mnoży elementy.
+
+\funkcja{min(a, b), int(x), float(x)}{wbudowane}
+Mniejsza z wartości, rzutowanie na liczbę całkowitą (obcina część ułamkową) i na \kod{float} Pythona (np. z \kod{np.float64}).
+
+\funkcja{0.0 <= ratio < 1.0}{porównanie łańcuchowe}
+Równoważne \kod{0.0 <= ratio and ratio < 1.0}.
+
+\funkcja{f"\{achieved:.1\%\}", f"\{mode:4s\}", f"\{rescale!s:5s\}"}{f-string}
+\kod{.1\%}: procent z jednym miejscem po przecinku; \kod{4s}: napis dopełniony spacjami do szerokości 4; \kod{!s} zamienia wartość na napis funkcją \kod{str} przed formatowaniem.
+
+\funkcja{wynik, \_ = f(...)}{rozpakowanie z pominięciem}
+Zmienna \kod{\_} to umowna nazwa dla wartości, której nie używamy (tu: osiągnięty stopień kompresji).
+
+\subsection{Funkcje modułu \kod{wavelets\_lab.compression}}
+\funkcja{hard\_threshold(x, threshold) -> FloatArray}{wavelets\_lab.compression}
+Progowanie twarde: zeruje elementy o $|x|<t$, resztę zostawia. \kod{x}: dowolna tablica; \kod{threshold}: nieujemny próg. Zwraca tablicę \kod{float64} tego samego kształtu. Równe \kod{pywt.threshold(x, t, "hard")}.
+
+\funkcja{soft\_threshold(x, threshold) -> FloatArray}{wavelets\_lab.compression}
+Progowanie miękkie $\operatorname{sign}(x)\max(|x|-t,0)$. Wynik ciągły względem $x$; zachowane wartości są mniejsze o $t$. Równe \kod{pywt.threshold(x, t, "soft")}.
+
+\funkcja{threshold\_details(coefficients, threshold, mode="hard") -> Coefficients2D}{wavelets\_lab.compression}
+Stosuje wybraną regułę do wszystkich podpasm szczegółów, aproksymację kopiuje bez zmian. Zwraca nową listę w formacie \kod{decompose\_image}. Dla \kod{mode} innego niż \kod{"hard"}, \kod{"soft"} zgłasza \kod{ValueError}.
+
+\funkcja{\_details(coefficients) -> FloatArray}{wavelets\_lab.compression (pomocnicza)}
+Wszystkie współczynniki szczegółów sklejone w jeden wektor 1D (bez $cA\_J$).
+
+\funkcja{zero\_fraction(coefficients) -> float}{wavelets\_lab.compression}
+Odsetek współczynników (aproksymacji i szczegółów) dokładnie równych zeru, czyli osiągnięty stopień kompresji, liczba z $[0,1]$.
+
+\funkcja{threshold\_for\_ratio(coefficients, ratio) -> float}{wavelets\_lab.compression}
+Próg $t$ równy $K$-temu najmniejszemu modułowi szczegółów, $K=\min(\lceil r\cdot\text{total}\rceil, \#\text{szczegółów})$. \kod{ratio} musi należeć do $[0,1)$, inaczej \kod{ValueError}. Dla \kod{ratio} większego niż udział szczegółów wynik jest największym modułem szczegółu (stopnia nie da się osiągnąć).
+
+\funkcja{compress\_image(image, ratio, wavelet="db2", level=4, mode="hard", rescale=False) -> tuple[FloatArray, float]}{wavelets\_lab.compression}
+Pełna kompresja: \kod{decompose\_image}, \kod{threshold\_for\_ratio}, \kod{threshold\_details}, opcjonalnie przeskalowanie szczegółów przez $M/(M-t)$ (tylko dla \kod{mode="soft"} i \kod{rescale=True}), \kod{zero\_fraction}, \kod{reconstruct\_image}. \kod{image}: obraz o bokach podzielnych przez $2^{\text{level}}$; \kod{ratio}: docelowy odsetek zer. Zwraca \kod{(rekonstrukcja, osiągnięty\_stopień)}; rekonstrukcja nie jest obcinana do $[0,255]$. W notebooku domyślna falka db2 jest zawsze nadpisywana.
+
+\subsection{Funkcje innych modułów kursu używane dziś}
+\funkcja{decompose\_image(image, wavelet="db2", level=3), reconstruct\_image(coefficients, wavelet="db2")}{wavelets\_lab.dwt (opisane w tygodniu 12)}
+Transformata 2D przez \kod{pywt.wavedec2} w trybie \kod{periodization} i jej odwrotność. Uwaga: domyślne \kod{level} jest tu 3, a w \kod{compress\_image} 4.
+
+\funkcja{filters.psnr(reference, image, peak=255.0) -> float}{wavelets\_lab.filters (opisane w tygodniu 3)}
+$10\log_{10}(\text{peak}^2/\mathrm{MSE})$ w dB; \kod{inf} dla identycznych obrazów. Kolejność argumentów: najpierw obraz wzorcowy. Wewnętrznie woła \kod{filters.mse}.
+
+\funkcja{filters.mse(reference, image) -> float}{wavelets\_lab.filters (opisane w tygodniu 3, pomocnicza)}
+Średnia kwadratów różnic dwóch obrazów tego samego kształtu.
+
+\funkcja{fourier.band\_code(image, half\_width) -> tuple[FloatArray, float]}{wavelets\_lab.fourier (opisane w tygodniu 6)}
+Zeruje współczynniki DFT poza centralnym kwadratem $(2\cdot\text{half\_width})^2$ przesuniętego widma (\kod{np.fft.fftshift(np.fft.fft2(...))}) i odtwarza obraz (\kod{np.fft.ifft2}, część rzeczywista). Zwraca rekonstrukcję i odsetek zachowanych współczynników (dla 56 i obrazu $512\times512$: $0{,}0479$).
+
+\funkcja{fourier.lowpass\_mask(shape, half\_width)}{wavelets\_lab.fourier (opisane w tygodniu 6, pomocnicza)}
+Maska logiczna: \kod{True} na kwadracie wokół środka widma.
+
+\funkcja{images.load\_test\_image(name), images.show\_image(...)}{wavelets\_lab.images (opisane w tygodniu 1)}
+Wczytanie obrazu testowego (\kod{"camera"}: $512\times512$; \kod{"checkerboard"}: $200\times200$, szachownica $8\times8$ pól o wartościach głównie 0 i 255) i wyświetlenie w skali stałej $[0,255]$.
+
+\section{Typowe błędy studentów}
+\begin{itemize}
+  \item Progowanie także aproksymacji $cA\_J$: przy dużym progu znika ,,miniatura'', a obraz traci całe obszary jasności.
+  \item Liczenie stopnia kompresji tylko względem liczby szczegółów, a nie wszystkich współczynników (inna definicja niż na wykładzie).
+  \item Pomylenie stopnia kompresji (odsetek zer) z odsetkiem zachowanych współczynników: $95\%$ zer to $5\%$ zachowanych.
+  \item Indeks \kod{details[count]} zamiast \kod{details[count - 1]} w \kod{threshold\_for\_ratio} (przesunięcie o jeden).
+  \item Spodziewanie się dokładnie zadanego stopnia: przy progowaniu twardym współczynnik równy progowi zostaje, więc osiągnięty stopień bywa o jeden współczynnik mniejszy (np. $0{,}899998$ zamiast $0{,}9$); przy $r>1-4^{-J}$ stopnia nie da się osiągnąć.
+  \item \kod{pywt.threshold(x, t)} bez trybu: domyślnie progowanie \emph{miękkie}.
+  \item Mnożenie listy przez liczbę (\kod{ratios * 100}) zamiast tablicy.
+  \item Rekonstrukcja inną falką niż rozkład albo bez \kod{periodization} (opisane w tygodniu 12).
+  \item Odwrócona kolejność argumentów w \kod{filters.psnr}: dla PSNR wynik jest ten sam, ale w innych miarach (i w czytelności kodu) ma to znaczenie.
+  \item Obraz o bokach niepodzielnych przez $2^{\text{level}}$ (np. \kod{checkerboard} $200\times200$ z 4 poziomami: $200/16$ nie jest całkowite).
+\end{itemize}
+
+\section{Pytania kontrolne i zadania na koniec}
+\begin{enumerate}
+  \item Ile współczynników zostaje niezerowych dla \kod{camera} przy $98\%$ zer? (Odp.: około $2\%\cdot262\,144\approx5243$.)
+  \item Udowodnij, że przy progowaniu twardym $\|X-\tilde X\|_F^2=\sum_{|d|<t}d^2$. (Odp.: transformata jest ortogonalna, więc zachowuje normę różnicy; współczynniki różnią się tylko na wyzerowanych pozycjach, gdzie różnica to $d$.)
+  \item Ile wynosi największy osiągalny stopień kompresji dla 3 poziomów? (Odp.: $1-4^{-3}=63/64\approx98{,}44\%$.)
+  \item Sprawdź, że \kod{compression.soft\_threshold(x, 1.0)} i \kod{pywt.threshold(x, 1.0, "soft")} dają ten sam wynik dla \kod{x} z kroku 3. (Odp.: \kod{np.allclose} zwraca \kod{True}; to samo dla \kod{"hard"}.)
+  \item Dlaczego miękkie progowanie przegrywa z twardym w kompresji, choć w odszumianiu (tydzień 14) bywa lepsze? (Odp.: w kompresji obraz jest czysty, więc zmniejszanie zachowanych współczynników o $t$ to czysty dodatkowy błąd $t^2$ na współczynnik. Ciągłość progowania miękkiego przyda się dopiero przy szumie.)
+  \item Powtórz krok 11 dla \kod{half\_width=32} i porównaj PSNR obu metod. (Odp.: kept $=64^2/512^2\approx1{,}6\%$; przy przygotowaniu zajęć Fourier dał około $23{,}3$ dB, a falki około $27{,}5$ dB.)
+  \item Dla obrazu \kod{checkerboard} policz, ile szczegółów db1 (3 poziomy) jest niezerowych. Co to mówi o maksymalnym stopniu kompresji bez straty? (Odp.: $3391$ z $39\,375$; razem z $625$ współczynnikami $cA\_3$ to około $10\%$, więc około $90\%$ zer można uzyskać prawie bez straty.)
+\end{enumerate}
+
+\end{document}
