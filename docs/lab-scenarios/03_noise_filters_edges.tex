@@ -1,5 +1,7 @@
 \documentclass[11pt]{article}
 \usepackage{scenariusz}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\floatpagefraction}{0.8}
 \ustawzajecia{3}{Szum, filtry wygładzające i krawędzie}{wavelets\_lab.filters, wavelets\_lab.edges}{notebooks/03\_noise\_filters\_edges.ipynb}
 
 \setlength{\emergencystretch}{3em}
@@ -239,10 +241,86 @@ def median_filter(image: ArrayLike, size: int = 3) -> FloatArray:
     windows = sliding_window_view(padded, (size, size))
     return np.median(windows, axis=(2, 3))
 \end{lstlisting}
-Do omówienia (rysunek na tablicy jest tu bardzo pomocny):
+\paragraph{Skąd się bierze kształt \kod{(512, 512, 3, 3)}?}
+To najtrudniejsze miejsce tego kroku, więc warto pokazać je na małym obrazie $4\times4$ o wartościach $0,1,\dots,15$ i masce $3\times3$ (rysunek~\ref{rys:okna}).
+
+\begin{figure}[tp]
+\centering
+\begin{tikzpicture}[x=0.55cm,y=0.55cm,font=\scriptsize]
+  % (a) oryginał 4x4
+  \begin{scope}
+    \foreach \r in {0,...,3} \foreach \c in {0,...,3} {
+      \pgfmathtruncatemacro{\v}{4*\r+\c}
+      \draw (\c,-\r) rectangle ++(1,-1);
+      \node at (\c+0.5,-\r-0.5) {\v};
+    }
+    \node[above] at (2,0.6) {\small (a) \texttt{image}, $4\times4$};
+    \node[left] at (-0.1,-0.5) {0}; \node[left] at (-0.1,-3.5) {3};
+    \node[above] at (0.5,-0.05) {0}; \node[above] at (3.5,-0.05) {3};
+  \end{scope}
+  \draw[->,thick] (4.6,-2) -- node[above]{\texttt{np.pad}} node[below]{\tiny symmetric} (6.6,-2);
+  % (b) obraz dopełniony 6x6
+  \begin{scope}[shift={(7.4,0)}]
+    \foreach \r in {0,...,5} \foreach \c in {0,...,5} {
+      \pgfmathtruncatemacro{\rr}{min(max(\r-1,0),3)}
+      \pgfmathtruncatemacro{\cc}{min(max(\c-1,0),3)}
+      \pgfmathtruncatemacro{\v}{4*\rr+\cc}
+      \pgfmathtruncatemacro{\brzeg}{(\r==0)||(\r==5)||(\c==0)||(\c==5)}
+      \ifnum\brzeg=1 \fill[gray!25] (\c,-\r) rectangle ++(1,-1); \fi
+      \draw (\c,-\r) rectangle ++(1,-1);
+      \node at (\c+0.5,-\r-0.5) {\v};
+    }
+    \draw[red,ultra thick] (0,0) rectangle (3,-3);
+    \draw[blue,ultra thick,dashed] (2,-1) rectangle (5,-4);
+    \node[above] at (3,0.6) {\small (b) \texttt{padded}, $6\times6$};
+  \end{scope}
+  \draw[->,thick] (10.4,-6.4) -- node[right]{\texttt{sliding\_window\_view(padded, (3, 3))}} (10.4,-8.2);
+\end{tikzpicture}
+
+\bigskip
+\begin{tikzpicture}[x=0.55cm,y=0.55cm,font=\scriptsize]
+  % (c) tablica okien 4x4x3x3
+  \foreach \i in {0,...,3} \foreach \j in {0,...,3} {
+    \begin{scope}[shift={(4.2*\j,-4.2*\i)}]
+      \foreach \k in {0,...,2} \foreach \l in {0,...,2} {
+        \pgfmathtruncatemacro{\rr}{min(max(\i+\k-1,0),3)}
+        \pgfmathtruncatemacro{\cc}{min(max(\j+\l-1,0),3)}
+        \pgfmathtruncatemacro{\v}{4*\rr+\cc}
+        \ifnum\k=1 \ifnum\l=1 \fill[yellow!40] (\l,-\k) rectangle ++(1,-1); \fi\fi
+        \draw (\l,-\k) rectangle ++(1,-1);
+        \node at (\l+0.5,-\k-0.5) {\v};
+      }
+      \ifnum\i=0 \ifnum\j=0 \draw[red,ultra thick] (0,0) rectangle (3,-3); \fi\fi
+      \ifnum\i=1 \ifnum\j=2 \draw[blue,ultra thick,dashed] (0,0) rectangle (3,-3); \fi\fi
+    \end{scope}
+  }
+  \foreach \i in {0,...,3} \node[left] at (-0.2,-4.2*\i-1.5) {$i=\i$};
+  \foreach \j in {0,...,3} \node[above] at (4.2*\j+1.5,0.1) {$j=\j$};
+  \node[above] at (7.8,1.1) {\small (c) \texttt{windows}, kształt $(4,4,3,3)$: w kafelku $(i,j)$ wiersz $k$ i kolumna $l$};
+\end{tikzpicture}
+\caption{Dopełnienie i widok okien dla obrazu $4\times4$ i maski $3\times3$. Szare pola w (b) to brzeg dopisany przez \texttt{np.pad(..., mode="symmetric")}. Czerwona ramka to okno o lewym górnym rogu $(0,0)$, czyli \texttt{windows[0, 0]}, otoczenie piksela $(0,0)$; niebieska to \texttt{windows[1, 2]}, otoczenie piksela $(1,2)$ o wartości 6. Żółte pole w każdym kafelku, \texttt{windows[i, j, 1, 1]}, to sam piksel $(i,j)$ oryginału.}
+\label{rys:okna}
+\end{figure}
+
+Kształt powstaje w dwóch osobnych krokach i tylko drugi z nich dodaje wymiary.
+\begin{enumerate}
+  \item \textbf{\kod{np.pad} nie zmienia liczby wymiarów.} Z maski $3\times3$ mamy \kod{pad = (1, 1)}, więc dopisujemy po jednym wierszu u góry i u dołu oraz po jednej kolumnie z lewej i z prawej. Obraz $512\times512$ staje się obrazem $514\times514$ (na rysunku $4\times4\to6\times6$); to wciąż zwykła tablica dwuwymiarowa. Tryb \kod{"symmetric"} dopisuje odbicie lustrzane razem z pikselem brzegowym, np. w 1D \kod{np.pad([1, 2, 3, 4], 1, mode="symmetric")} daje \kod{[1, 1, 2, 3, 4, 4]}.
+  \item \textbf{\kod{sliding\_window\_view} dokłada dwie osie.} Funkcja wypisuje \emph{wszystkie} położenia okna $3\times3$, które mieszczą się w całości w tablicy $514\times514$. Lewy górny róg okna może stać w wierszu $i=0,1,\dots,514-3$, czyli w $514-3+1=512$ miejscach, i tak samo w kolumnach. Okien jest więc $512\cdot512$, a każde z nich to tablica $3\times3$. Ułożone w siatkę dają tablicę o kształcie \kod{(512, 512, 3, 3)}: pierwsze dwie osie mówią, \emph{które} okno (indeksy $i,j$), ostatnie dwie, \emph{które miejsce w oknie} (indeksy $k,l$). Ogólnie dla boku $N$, dopełnienia $p$ i maski o boku $k$ okien jest $N+2p-k+1$, a to jest równe $N$ dokładnie wtedy, gdy $p=(k-1)/2$. Właśnie dlatego kod bierze \kod{mask.shape[0] // 2}: wynik ma ten sam rozmiar co obraz. Dla maski $5\times5$ jest \kod{pad = 2}, tablica $516\times516$ i widok \kod{(512, 512, 5, 5)}.
+  \item \textbf{Wzór na element.} Zachodzi \(\texttt{windows}[i,j,k,l]=\texttt{padded}[i+k,\,j+l]\). Ponieważ \(\texttt{padded}[r,c]=\texttt{image}[r-1,c-1]\) wewnątrz obrazu, środek okna to \(\texttt{windows}[i,j,1,1]=\texttt{image}[i,j]\): okno numer $(i,j)$ jest otoczeniem piksela $(i,j)$ (żółte pola na rysunku). Na rysunku \kod{windows[1, 2]} to wiersze 1--3 i kolumny 2--4 tablicy (b), czyli $\begin{smallmatrix}1&2&3\\5&6&7\\9&10&11\end{smallmatrix}$ ze środkiem $6=\texttt{image}[1,2]$.
+  \item \textbf{Nic nie jest kopiowane.} Tablica \kod{padded} $514\times514$ typu \kod{float64} ma kroki (\kod{strides}) \kod{(4112, 8)}: przejście o wiersz to $514\cdot8=4112$ bajtów, o kolumnę 8 bajtów. Widok ma kroki \kod{(4112, 8, 4112, 8)}: przesunięcie okna o wiersz ($i\to i+1$) i przesunięcie wewnątrz okna o wiersz ($k\to k+1$) to ten sam skok w pamięci, bo prowadzą do tego samego \kod{padded[i+k, ...]}. Dlatego \kod{np.shares\_memory(windows, padded)} zwraca \kod{True}. Atrybut \kod{windows.nbytes} pokazuje 18\,874\,368 bajtów (tyle zajęłaby kopia), ale w pamięci jest tylko 2\,113\,568 bajtów tablicy \kod{padded}.
+  \item \textbf{Powrót do 512$\times$512.} \kod{np.einsum("ijkl,kl->ij", windows, M)} mnoży każde okno przez maskę i sumuje po osiach $k,l$; zostają osie $i,j$, czyli obraz $512\times512$. Tak samo \kod{np.median(windows, axis=(2, 3))} w \kod{median\_filter} liczy medianę po dwóch ostatnich osiach, czyli po oknie.
+\end{enumerate}
+Te same fakty studenci mogą sprawdzić w dwóch linijkach:
+\begin{lstlisting}
+padded = np.pad(camera, 1, mode="symmetric")                  # (514, 514)
+windows = sliding_window_view(padded, (3, 3))                 # (512, 512, 3, 3)
+padded.shape, windows.shape, windows.strides, np.shares_memory(windows, padded)
+\end{lstlisting}
+
+Pozostałe uwagi do kodu:
 \begin{itemize}
   \item Obraz $R\times C$ po dopełnieniu o $p$ wierszy i $q$ kolumn z każdej strony ma kształt $(R+2p)\times(C+2q)$.
-  \item \kod{sliding\_window\_view(padded, (k1, k2))} tworzy \emph{widok} kształtu $(R,C,k_1,k_2)$: \kod{windows[i, j]} to otoczenie $k_1\times k_2$ piksela $(i,j)$ oryginału. Dla obrazu $512\times512$ i maski $5\times5$ kształt to \kod{(512, 512, 5, 5)}. Dane nie są kopiowane, to tylko inny sposób indeksowania tej samej pamięci.
+  \item \kod{sliding\_window\_view(padded, (k1, k2))} tworzy \emph{widok} kształtu $(R,C,k_1,k_2)$ (rysunek~\ref{rys:okna}): \kod{windows[i, j]} to otoczenie $k_1\times k_2$ piksela $(i,j)$ oryginału.
   \item \kod{np.einsum("ijkl,kl->ij", windows, M)} oblicza $\sum_{k,l}\text{windows}[i,j,k,l]\cdot M[k,l]$ dla każdej pary $(i,j)$: indeksy powtarzające się po lewej, a nieobecne po prawej, są sumowane.
   \item \kod{mask[::-1, ::-1]} odwraca maskę w obu kierunkach; to jest właśnie różnica między splotem a korelacją. Okno \kod{windows[i, j, k, l]} odpowiada pikselowi przesuniętemu o $(k-p,\,l-q)$, więc bez odwrócenia dostalibyśmy korelację.
   \item \kod{gaussian\_filter} wybiera maskę ze słownika; \kod{size not in masks} sprawdza klucze. \kod{median\_filter} używa \kod{np.median} po dwóch ostatnich osiach (po oknie).
