@@ -81,7 +81,7 @@ Weźmy węzły $t_k = kh$, $k=0,\dots,K$ (w notebooku $K=5$, $h=0{,}2$; uwaga: t
 \[
   e_k(x) = \max\Bigl(0,\; 1 - \frac{|x - t_k|}{h}\Bigr), \qquad x\in[0,1].
 \]
-Skrajne $e_0$ i $e_K$ to ,,połówki daszków''. Każda funkcja ciągła, liniowa na każdym odcinku $[t_k, t_{k+1}]$, to dokładnie $\sum_k g(t_k)\,e_k$, więc daszki są bazą przestrzeni splajnów liniowych. Elementarne całki dają
+Skrajne $e_0$ i $e_K$ to ,,połówki daszków'' (rysunek~\ref{rys:daszki}). Każda funkcja ciągła, liniowa na każdym odcinku $[t_k, t_{k+1}]$, to dokładnie $\sum_k g(t_k)\,e_k$, więc daszki są bazą przestrzeni splajnów liniowych. Elementarne całki dają
 \[
   \|e_k\|^2 = \int_{-h}^{h} \Bigl(1-\frac{|u|}{h}\Bigr)^2\,du = \frac{2h}{3}\ \ \text{(daszek wewnętrzny)},
 \]
@@ -90,6 +90,43 @@ Skrajne $e_0$ i $e_K$ to ,,połówki daszków''. Każda funkcja ciągła, liniow
   \langle e_k, e_{k+1}\rangle = \frac{h}{6},
 \]
 a daszki niesąsiednie mają rozłączne nośniki. Dla $h=0{,}2$: $2h/3\approx 0{,}133$, $h/3\approx 0{,}067$, $h/6\approx 0{,}033$. Macierz Grama jest \textbf{trójdiagonalna}: daszki nie są ortogonalne, bo sąsiedzi się nakładają.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=11cm,y=3.2cm,font=\small]
+  % (a) sześć daszków dla K = 5, h = 0,2
+  \fill[gray!25] (0.4,0) -- (0.5,0.5) -- (0.6,0) -- cycle;
+  \draw[->] (-0.03,0) -- (1.06,0) node[below] {$x$};
+  \draw[->] (0,-0.03) -- (0,1.22) node[left] {$e_k(x)$};
+  \foreach \k/\kol in {0/red!80!black,1/orange!90!black,2/Green!70!black,3/blue!80!black,4/violet,5/brown} {
+    \pgfmathsetmacro{\t}{0.2*\k}
+    \draw[very thick,\kol] ({max(\t-0.2,0)},{\k==0 ? 1 : 0}) -- (\t,1) -- ({min(\t+0.2,1)},{\k==5 ? 1 : 0});
+    \node[above,\kol] at ({\k==0 ? 0.03 : (\k==5 ? 0.97 : \t)},1.02) {$e_{\k}$};
+    \draw (\t,0.02) -- (\t,-0.02) node[below] {$t_{\k}$};
+  }
+  \draw (0.02,1) -- (-0.02,1) node[left] {$1$};
+  \draw[<->] (0.4,-0.2) -- node[below] {$h=0{,}2$} (0.6,-0.2);
+  \node[right,align=left,font=\footnotesize] at (1.03,0.55) {szare: $e_2$ i $e_3$\\ nakładają się\\ na $[t_2,t_3]$};
+\end{tikzpicture}
+
+\bigskip
+\begin{tikzpicture}[x=11cm,y=3.2cm,font=\small]
+  % (b) splajn liniowy jako kombinacja daszków
+  \draw[->] (-0.03,0) -- (1.06,0) node[below] {$x$};
+  \draw[->] (0,-0.03) -- (0,1.22) node[left] {$g(x)$};
+  \foreach \k/\c in {0/0.2,1/0.9,2/0.5,3/1.0,4/0.3,5/0.6} {
+    \pgfmathsetmacro{\t}{0.2*\k}
+    \draw[gray,dashed] ({max(\t-0.2,0)},{\k==0 ? \c : 0}) -- (\t,\c) -- ({min(\t+0.2,1)},{\k==5 ? \c : 0});
+    \fill (\t,\c) circle[radius=1.6pt];
+    \draw (\t,0.02) -- (\t,-0.02) node[below] {$t_{\k}$};
+  }
+  \draw[very thick,blue!80!black] (0,0.2) -- (0.2,0.9) -- (0.4,0.5) -- (0.6,1.0) -- (0.8,0.3) -- (1,0.6);
+  \draw (0.02,1) -- (-0.02,1) node[left] {$1$};
+  \node[right,align=left,font=\footnotesize] at (1.03,0.55) {$g=\sum_k g(t_k)\,e_k$,\\ przerywane: $g(t_k)\,e_k$};
+\end{tikzpicture}
+\caption{Funkcje daszkowe z notebooka: węzły $t_k=0{,}2\,k$, $k=0,\dots,5$. U góry sześć daszków $e_0,\dots,e_5$; skrajne $e_0$ i $e_5$ to połówki. Sąsiednie daszki mają wspólny odcinek nośnika (szary trójkąt dla $e_2$ i $e_3$), dlatego $\langle e_k,e_{k+1}\rangle=h/6\neq0$, a daszki odległe o co najmniej dwa węzły mają rozłączne nośniki. Na dole przykładowy splajn liniowy $g$ (łamana) jako suma przeskalowanych daszków $g(t_k)\,e_k$ (linie przerywane): współczynnikiem przy $e_k$ jest po prostu wartość $g$ w węźle $t_k$.}
+\label{rys:daszki}
+\end{figure}
 
 \subsection{Baza Riesza i stałe Riesza}
 Rodzina $\{e_k\}$ jest \emph{bazą Riesza} swojej domkniętej powłoki liniowej, jeśli istnieją stałe $0 < A \le B$ takie, że dla wszystkich ciągów współczynników
