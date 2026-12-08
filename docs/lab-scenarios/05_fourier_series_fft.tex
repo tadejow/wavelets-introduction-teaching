@@ -76,35 +76,290 @@ a nie do $1$. Przerzut to około $0{,}179$, czyli około $9\%$ wysokości skoku 
 
 \subsection{Dyskretna transformacja Fouriera}
 Dla ciągu $x[0],\dots,x[N-1]$ DFT w konwencji NumPy to
-\[
+\begin{equation}\label{eq:dft}
   X[k] = \sum_{n=0}^{N-1} x[n]\,e^{-2\pi i kn/N}, \qquad
   x[n] = \frac1N\sum_{k=0}^{N-1} X[k]\,e^{2\pi i kn/N}.
-\]
-W zapisie macierzowym $X = F x$, gdzie $F_{kn} = w^{kn}$, $w = e^{-2\pi i/N}$. Wiersze $F$ są ortogonalne, $F^* F = N I$, stąd $F^{-1} = \frac1N F^* = \frac1N\overline{F}$ (macierz $F$ jest symetryczna). Daje to sztuczkę: odwrotną DFT liczymy tą samą funkcją,
-\[
-  x = \frac1N\overline{F}X = \frac1N\,\overline{F\,\overline{X}}.
-\]
+\end{equation}
+W zapisie macierzowym $X = F_N x$, gdzie $(F_N)_{kn} = w^{kn}$ (wiersz $k$, kolumna $n$, numeracja od zera), $w = e^{-2\pi i/N}$:
+\begin{equation}\label{eq:macierz-F}
+  F_N =
+  \begin{pmatrix}
+    1 & 1 & 1 & \cdots & 1\\
+    1 & w & w^2 & \cdots & w^{N-1}\\
+    1 & w^2 & w^4 & \cdots & w^{2(N-1)}\\
+    \vdots & \vdots & \vdots & \ddots & \vdots\\
+    1 & w^{N-1} & w^{2(N-1)} & \cdots & w^{(N-1)^2}
+  \end{pmatrix},
+  \qquad w = e^{-2\pi i/N},\quad w^N = 1 .
+\end{equation}
+Ponieważ $w^N=1$, wykładnik $kn$ można brać modulo $N$: macierz zawiera tylko $N$ różnych liczb, pierwiastki $N$-tego stopnia z jedynki. Dla $N=4$ mamy $w=e^{-\pi i/2}=-i$ i
+\begin{equation}\label{eq:F4}
+  F_4 =
+  \begin{pmatrix}
+    1 & 1 & 1 & 1\\
+    1 & -i & -1 & i\\
+    1 & -1 & 1 & -1\\
+    1 & i & -1 & -i
+  \end{pmatrix},
+  \qquad\text{np. } F_4\begin{pmatrix}1\\0\\0\\0\end{pmatrix}=\begin{pmatrix}1\\1\\1\\1\end{pmatrix},\quad
+  F_4\begin{pmatrix}1\\1\\1\\1\end{pmatrix}=\begin{pmatrix}4\\0\\0\\0\end{pmatrix}.
+\end{equation}
+Wiersz $k$ to próbki zespolonej sinusoidy o $k$ okresach na $N$ próbkach: $\operatorname{Re}(F_N)_{kn} = \cos\frac{2\pi kn}{N}$, $\operatorname{Im}(F_N)_{kn} = -\sin\frac{2\pi kn}{N}$ (rysunek~\ref{rys:dft}). Wiersze $k$ i $N-k$ mają tę samą część rzeczywistą i przeciwne urojone, dlatego dla sygnału rzeczywistego $X[N-k]=\overline{X[k]}$ i druga połowa widma nie niesie nowej informacji.
+
+Wiersze $F_N$ są ortogonalne: z sumy ciągu geometrycznego
+\begin{equation}\label{eq:ortog-F}
+  (F_N^*F_N)_{jk} = \sum_{n=0}^{N-1} \overline{w^{jn}}\,w^{kn} = \sum_{n=0}^{N-1} w^{(k-j)n} =
+  \begin{cases} N, & j=k,\\ \dfrac{1-w^{(k-j)N}}{1-w^{k-j}} = 0, & j\neq k,\end{cases}
+\end{equation}
+czyli $F_N^* F_N = N I$, stąd $F_N^{-1} = \frac1N F_N^* = \frac1N\overline{F_N}$ (macierz $F_N$ jest symetryczna). Macierz $\frac{1}{\sqrt N}F_N$ jest więc unitarna. Daje to sztuczkę: odwrotną DFT liczymy tą samą funkcją,
+\begin{equation}\label{eq:idft}
+  x = \frac1N\overline{F_N}\,X = \frac1N\,\overline{F_N\,\overline{X}}.
+\end{equation}
 Mnożenie przez macierz $N\times N$ kosztuje $N^2$ mnożeń zespolonych.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small]
+  % (a) pierwiastki z jedynki dla N = 8
+  \begin{scope}[scale=1.55]
+    \draw[->,gray] (-1.45,0) -- (1.55,0) node[above] {Re};
+    \draw[->,gray] (0,-1.45) -- (0,1.55) node[right] {Im};
+    \draw[gray!70] (0,0) circle[radius=1];
+    \foreach \m in {0,...,7} {
+      \pgfmathsetmacro{\ang}{-45*\m}
+      \fill[blue!70!black] (\ang:1) circle[radius=1.6pt];
+      \node[font=\footnotesize,fill=white,inner sep=1pt] at (\ang:1.24) {$w^{\m}$};
+    }
+    \draw[->,thick,red!70!black] (8:0.55) arc[start angle=8,end angle=-37,radius=0.55];
+    \node[font=\footnotesize,red!70!black] at (-22:0.8) {$-\tfrac{2\pi}{8}$};
+    \node[font=\footnotesize] at (0,-1.7) {(a) $w=e^{-2\pi i/8}$};
+  \end{scope}
+  % (b) Re F_8, (c) Im F_8 jako mapy ciepła
+  \foreach \panel/\xs/\nazwa in {0/3.2/{(b) $\operatorname{Re}(F_8)_{kn}=\cos\frac{2\pi kn}{8}$},1/7.4/{(c) $\operatorname{Im}(F_8)_{kn}=-\sin\frac{2\pi kn}{8}$}} {
+    \begin{scope}[shift={(\xs,1.7)},x=0.45cm,y=-0.45cm]
+      \foreach \k in {0,...,7} {
+        \foreach \n in {0,...,7} {
+          \pgfmathsetmacro{\val}{\panel==0 ? cos(45*\k*\n) : -sin(45*\k*\n)}
+          \pgfmathtruncatemacro{\pct}{round(100*abs(\val))}
+          \ifdim \val pt<0pt
+            \fill[blue!\pct!white] (\n,\k) rectangle ++(1,1);
+          \else
+            \fill[red!\pct!white] (\n,\k) rectangle ++(1,1);
+          \fi
+        }
+        \node[left,font=\scriptsize] at (0,\k+0.5) {\k};
+        \node[above,font=\scriptsize] at (\k+0.5,0) {\k};
+      }
+      \draw[gray] (0,0) rectangle (8,8);
+      \node[font=\scriptsize] at (-0.9,-0.6) {$k\backslash n$};
+      \node[font=\footnotesize] at (4,9.0) {\nazwa};
+    \end{scope}
+  }
+  % skala kolorów
+  \begin{scope}[shift={(11.4,-1.9)},y=0.45cm]
+    \foreach \j in {0,...,19} {
+      \pgfmathsetmacro{\val}{-1+0.1*\j+0.05}
+      \pgfmathtruncatemacro{\pct}{round(100*abs(\val))}
+      \ifdim \val pt<0pt
+        \fill[blue!\pct!white] (0,0.4*\j) rectangle ++(0.3,0.4);
+      \else
+        \fill[red!\pct!white] (0,0.4*\j) rectangle ++(0.3,0.4);
+      \fi
+    }
+    \draw[gray] (0,0) rectangle (0.3,8);
+    \node[right,font=\scriptsize] at (0.3,0) {$-1$};
+    \node[right,font=\scriptsize] at (0.3,4) {$0$};
+    \node[right,font=\scriptsize] at (0.3,8) {$1$};
+  \end{scope}
+\end{tikzpicture}
+\caption{Macierz DFT dla $N=8$. (a)~Osiem liczb, z których zbudowana jest $F_8$: kolejne potęgi $w$ idą po okręgu jednostkowym \emph{zgodnie} z ruchem wskazówek zegara (znak minus w wykładniku). (b), (c)~Części rzeczywista i urojona $F_8$ (czerwony: dodatnie, niebieski: ujemne). Wiersz $0$ to same jedynki (składowa stała), wiersz $1$ to jeden okres kosinusa i sinusa, wiersz $4$ to naprzemienne $\pm1$ (najwyższa częstotliwość). Wiersze $k$ i $8-k$ mają identyczną część rzeczywistą, a części urojone różnią się znakiem; macierz jest symetryczna względem przekątnej.}
+\label{rys:dft}
+\end{figure}
 
 \subsection{Algorytm Danielsona--Lanczosa (FFT radix-2)}
 Niech $N$ będzie parzyste. Rozdzielmy próbki na parzyste i nieparzyste: $x[2m]$ i $x[2m+1]$, $m = 0,\dots,N/2-1$, i niech $E$, $O$ będą ich DFT długości $N/2$. Wtedy
-\[
-  X[k] = \sum_{m} x[2m]\,w^{2mk} + w^k\sum_m x[2m+1]\,w^{2mk} = E[k] + w^k O[k],
-\]
+\begin{equation}\label{eq:dl-podzial}
+  X[k] = \sum_{m=0}^{N/2-1} x[2m]\,w^{2mk} + w^k\sum_{m=0}^{N/2-1} x[2m+1]\,w^{2mk} = E[k] + w^k O[k],
+\end{equation}
 bo $w^2 = e^{-2\pi i/(N/2)}$ to pierwiastek dla długości $N/2$. Ponieważ $E$ i $O$ są $N/2$-okresowe, a $w^{N/2} = -1$,
-\[
-  X[k + N/2] = E[k] - w^k O[k], \qquad k = 0,\dots,N/2-1.
-\]
-Czynniki $w^k O[k]$ nazywa się \emph{twiddle factors}. Dla $N = 2^p$ powtarzamy podział aż do długości $1$ (DFT jednej próbki to ta sama próbka). Mamy $p = \log_2 N$ poziomów, na każdym $O(N)$ działań, razem $O(N\log_2 N)$. Dla $N = 4096$: $N^2 \approx 1{,}7\cdot 10^7$, a $N\log_2 N \approx 4{,}9\cdot10^4$, około 340 razy mniej.
+\begin{equation}\label{eq:motylek}
+  X[k] = E[k] + w^k O[k], \qquad X[k + N/2] = E[k] - w^k O[k], \qquad k = 0,\dots,N/2-1.
+\end{equation}
+Czynniki $w^k$ nazywa się \emph{twiddle factors}. Para wzorów \eqref{eq:motylek} to tzw.\ \emph{motylek} (rysunek~\ref{rys:motylek}, u góry): z dwóch liczb $E[k]$, $O[k]$ robimy dwie liczby $X[k]$, $X[k+N/2]$ kosztem \emph{jednego} mnożenia zespolonego.
+
+W zapisie macierzowym jeden krok algorytmu to rozkład $F_N$ na trzy czynniki:
+\begin{equation}\label{eq:rozklad-FN}
+  F_N =
+  \begin{pmatrix} I_{N/2} & D_{N/2}\\ I_{N/2} & -D_{N/2}\end{pmatrix}
+  \begin{pmatrix} F_{N/2} & 0\\ 0 & F_{N/2}\end{pmatrix}
+  P_N,
+  \qquad D_{N/2} = \operatorname{diag}\bigl(1, w, w^2, \dots, w^{N/2-1}\bigr),
+\end{equation}
+gdzie $P_N$ jest macierzą permutacji ustawiającą najpierw próbki o indeksach parzystych, potem nieparzystych. Pierwszy czynnik ma tylko $2N$ niezerowych elementów (motylki), drugi to dwie DFT o połowę krótsze. Dla $N=4$ ($w=-i$):
+\begin{equation}\label{eq:rozklad-F4}
+  F_4 =
+  \begin{pmatrix}
+    1 & 0 & 1 & 0\\
+    0 & 1 & 0 & -i\\
+    1 & 0 & -1 & 0\\
+    0 & 1 & 0 & i
+  \end{pmatrix}
+  \begin{pmatrix}
+    1 & 1 & 0 & 0\\
+    1 & -1 & 0 & 0\\
+    0 & 0 & 1 & 1\\
+    0 & 0 & 1 & -1
+  \end{pmatrix}
+  \begin{pmatrix}
+    1 & 0 & 0 & 0\\
+    0 & 0 & 1 & 0\\
+    0 & 1 & 0 & 0\\
+    0 & 0 & 0 & 1
+  \end{pmatrix},
+\end{equation}
+gdzie środkowa macierz to dwie kopie $F_2=\bigl(\begin{smallmatrix}1&1\\1&-1\end{smallmatrix}\bigr)$, a ostatnia zamienia $x[1]$ z $x[2]$. Wymnożenie daje dokładnie \eqref{eq:F4}; warto to sprawdzić w notebooku jednym \kod{np.allclose}.
+
+Dla $N = 2^p$ powtarzamy podział aż do długości $1$ (DFT jednej próbki to ta sama próbka). Mamy $p = \log_2 N$ poziomów, na każdym $N/2$ motylków, razem $\frac N2\log_2 N$ mnożeń, czyli $O(N\log_2 N)$. Po wszystkich podziałach próbki wejściowe stoją w kolejności \emph{odwróconych bitów} indeksu: dla $N=8$ jest to $0,4,2,6,1,5,3,7$ ($1=001_2 \mapsto 100_2=4$ itd.), co widać na rysunku~\ref{rys:motylek}. Nasza rekurencyjna \kod{fft\_radix2} robi to przestawienie niejawnie, przez wycinki \kod{x[0::2]} i \kod{x[1::2]}. Dla $N = 4096$: $N^2 \approx 1{,}7\cdot 10^7$, a $N\log_2 N \approx 4{,}9\cdot10^4$, około 340 razy mniej.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=2.6cm,y=-1.0cm,font=\small]
+  % pojedynczy motylek
+  \fill (0,0) circle[radius=1.6pt]; \fill (0,1) circle[radius=1.6pt];
+  \fill (1.4,0) circle[radius=1.6pt]; \fill (1.4,1) circle[radius=1.6pt];
+  \draw (0,1) -- (0.4,1);
+  \node[above,font=\footnotesize] at (0.2,1) {$w^k$};
+  \draw (0,0) -- (0.4,0) -- (1.4,0);
+  \draw (0.4,1) -- (1.4,1);
+  \draw (0.4,0) -- (1.4,1);
+  \draw (0.4,1) -- (1.4,0);
+  \node[below,font=\footnotesize] at (1.25,1) {$-1$};
+  \node[left] at (0,0) {$E[k]$};
+  \node[left] at (0,1) {$O[k]$};
+  \node[right] at (1.4,0) {$X[k]=E[k]+w^kO[k]$};
+  \node[right] at (1.4,1) {$X[k+\tfrac N2]=E[k]-w^kO[k]$};
+\end{tikzpicture}
+
+\bigskip
+\begin{tikzpicture}[x=3.2cm,y=-0.72cm,font=\small]
+  % pełny schemat dla N = 8
+  \foreach \r/\i in {0/0,1/4,2/2,3/6,4/1,5/5,6/3,7/7} {
+    \node[left] at (0,\r) {$x[\i]$};
+    \node[right] at (3,\r) {$X[\r]$};
+  }
+  \foreach \c/\opis in {0/{długość 1},1/{długość 2},2/{długość 4},3/{długość 8}} {
+    \node[font=\footnotesize,align=center] at (\c,-1.0) {DFT\\\opis};
+  }
+  \foreach \c/\t/\b/\m in {1/0/1/0,1/2/3/0,1/4/5/0,1/6/7/0,
+                           2/0/2/0,2/1/3/2,2/4/6/0,2/5/7/2,
+                           3/0/4/0,3/1/5/1,3/2/6/2,3/3/7/3} {
+    \pgfmathsetmacro{\pc}{\c-1}
+    \pgfmathsetmacro{\q}{\c-0.62}
+    \draw (\pc,\t) -- (\q,\t);
+    \draw (\pc,\b) -- (\q,\b);
+    \node[above=-1pt,font=\scriptsize,red!70!black] at (\pc+0.19,\b) {$w_8^{\m}$};
+    \draw (\q,\t) -- (\c,\t);
+    \draw (\q,\b) -- (\c,\b);
+    \draw (\q,\t) -- (\c,\b);
+    \draw (\q,\b) -- (\c,\t);
+  }
+  \foreach \c in {0,...,3} { \foreach \r in {0,...,7} { \fill (\c,\r) circle[radius=1.5pt]; } }
+\end{tikzpicture}
+\caption{U góry: motylek, czyli wzory \eqref{eq:motylek}; liczbę na dolnym wejściu mnożymy przez $w^k$, na dolnym wyjściu odejmujemy zamiast dodawać. Na dole: pełna FFT radix-2 dla $N=8$, $w_8=e^{-2\pi i/8}$. Wejście w kolejności odwróconych bitów, wyjście w kolejności naturalnej. Kolumny to kolejne poziomy rekurencji: osiem DFT długości $1$, cztery długości $2$, dwie długości $4$, jedna długości $8$. Na każdym etapie są $4$ motylki; czynniki $w_8^m$ przy dolnych wejściach to pierwiastki dla bieżącej długości ($w_4=w_8^2$, $w_2=w_8^4=-1$, stąd na pierwszym etapie tylko $w_8^0=1$). Razem $3\cdot4=12$ motylków zamiast $64$ mnożeń z definicji.}
+\label{rys:motylek}
+\end{figure}
 
 \subsection{Dyskretna transformacja kosinusowa (DCT-II)}
 Ortonormalna DCT-II sygnału rzeczywistego długości $N$:
-\[
+\begin{equation}\label{eq:dct}
   X[k] = a_k\sum_{n=0}^{N-1} x[n]\cos\frac{\pi k(2n+1)}{2N}, \qquad a_0 = \sqrt{1/N},\ a_k = \sqrt{2/N}\ (k>0).
-\]
-Wektory $a_k\cos\frac{\pi k(2n+1)}{2N}$ tworzą bazę ortonormalną $\mathbb{R}^N$, więc $\sum|X[k]|^2 = \sum|x[n]|^2$. DFT podzielona przez $\sqrt N$ też jest ortonormalna, dlatego na wykresie porównujemy $|{\rm DFT}|/\sqrt N$ z $|{\rm DCT}|$.
+\end{equation}
+W zapisie macierzowym $X = C_N x$, gdzie $(C_N)_{kn} = a_k\cos\frac{\pi k(2n+1)}{2N}$:
+\begin{equation}\label{eq:macierz-C}
+  C_N =
+  \begin{pmatrix}
+    a_0 & a_0 & \cdots & a_0\\[0.3ex]
+    a_1\cos\frac{\pi}{2N} & a_1\cos\frac{3\pi}{2N} & \cdots & a_1\cos\frac{(2N-1)\pi}{2N}\\[0.6ex]
+    a_2\cos\frac{2\pi}{2N} & a_2\cos\frac{6\pi}{2N} & \cdots & a_2\cos\frac{2(2N-1)\pi}{2N}\\
+    \vdots & \vdots & \ddots & \vdots\\
+    a_{N-1}\cos\frac{(N-1)\pi}{2N} & a_{N-1}\cos\frac{3(N-1)\pi}{2N} & \cdots & a_{N-1}\cos\frac{(N-1)(2N-1)\pi}{2N}
+  \end{pmatrix}.
+\end{equation}
+Wiersz $k$ to próbki kosinusa wykonującego $k/2$ okresu na odcinku długości $N$, branego w środkach przedziałów $n+\frac12$ (rysunek~\ref{rys:dct}). W odróżnieniu od $F_N$ macierz $C_N$ jest rzeczywista i \emph{ortogonalna}:
+\begin{equation}\label{eq:ortog-C}
+  C_N^{\mathsf T} C_N = I, \qquad C_N^{-1} = C_N^{\mathsf T},
+\end{equation}
+czyli wektory $a_k\cos\frac{\pi k(2n+1)}{2N}$ tworzą bazę ortonormalną $\mathbb{R}^N$ i $\sum|X[k]|^2 = \sum|x[n]|^2$. Odwrotność (transpozycja) to DCT-III. Najmniejszy przypadek jest znajomy:
+\begin{equation}\label{eq:C2}
+  C_2 = \frac{1}{\sqrt2}\begin{pmatrix} 1 & 1\\ 1 & -1\end{pmatrix},
+\end{equation}
+to dokładnie krok transformacji Haara (średnia i różnica), do którego wrócimy przy falkach. DFT podzielona przez $\sqrt N$ też jest ortonormalna, dlatego na wykresie porównujemy $|{\rm DFT}|/\sqrt N$ z $|{\rm DCT}|$.
 
-Kluczowa różnica: DFT ,,widzi'' sygnał jako okresowy. Dla $x(t)=t^2$ na $[0,1]$ okresowe przedłużenie ma skok z $x(1)=1$ do $x(0)=0$, więc współczynniki maleją jak $1/k$, jak dla fali prostokątnej. DCT-II odpowiada przedłużeniu \emph{symetrycznemu} (odbiciu lustrzanemu sygnału) o okresie $2N$, które jest ciągłe, więc współczynniki maleją dużo szybciej (jak $1/k^2$). W naszym przebiegu dla $k = 31$: $|{\rm DFT}|/\sqrt N \approx 0{,}064$, a $|{\rm DCT}| \approx 0{,}0021$, około 30 razy mniej. Pierwsze cztery współczynniki DCT zawierają ponad $99{,}6\%$ energii sygnału.
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=0.62cm,y=2.0cm,font=\small]
+  \foreach \k/\xs/\ys in {0/0/0,1/11/0,2/0/-1.45,3/11/-1.45} {
+    \begin{scope}[shift={(\xs,\ys)}]
+      \pgfmathsetmacro{\amp}{\k==0 ? sqrt(1/8) : 0.5}
+      \draw[gray!60,dotted] (-0.5,-0.6) -- (-0.5,0.6);
+      \draw[gray!60,dotted] (7.5,-0.6) -- (7.5,0.6);
+      \draw[->,gray] (-0.9,0) -- (8.2,0) node[right,black] {$n$};
+      \draw[gray] (-0.9,0.5) -- (-0.75,0.5) node[left,black,font=\scriptsize] {$0{,}5$};
+      \draw[gray] (-0.9,-0.5) -- (-0.75,-0.5) node[left,black,font=\scriptsize] {$-0{,}5$};
+      \draw[dashed,blue!50,domain=-0.5:7.5,samples=60,smooth] plot (\x,{\amp*cos(180*\k*(2*\x+1)/16)});
+      \foreach \n in {0,...,7} {
+        \pgfmathsetmacro{\val}{\amp*cos(180*\k*(2*\n+1)/16)}
+        \draw[thick,blue!70!black] (\n,0) -- (\n,\val);
+        \fill[blue!70!black] (\n,\val) circle[radius=1.8pt];
+      }
+      \node[font=\footnotesize] at (3.5,0.72) {wiersz $k=\k$ macierzy $C_8$};
+    \end{scope}
+  }
+\end{tikzpicture}
+\caption{Pierwsze cztery wektory bazy DCT-II dla $N=8$ (wiersze $C_8$, $a_0=\sqrt{1/8}\approx0{,}354$, $a_k=\frac12$). Linia przerywana to kosinus $a_k\cos\frac{\pi k(2t+1)}{16}$, z którego pobieramy próbki w $t=n$. Na brzegach $t=-\frac12$ i $t=7{,}5$ (kropkowane) każdy z nich ma poziomą styczną: odbity lustrzanie przez te proste przedłuża się gładko. Dlatego DCT ,,widzi'' sygnał przedłużony symetrycznie.}
+\label{rys:dct}
+\end{figure}
+
+Kluczowa różnica: DFT ,,widzi'' sygnał jako okresowy. Dla $x(t)=t^2$ na $[0,1]$ okresowe przedłużenie ma skok z $x(1)=1$ do $x(0)=0$, więc współczynniki maleją jak $1/k$, jak dla fali prostokątnej. DCT-II odpowiada przedłużeniu \emph{symetrycznemu} (odbiciu lustrzanemu sygnału) o okresie $2N$, które jest ciągłe, więc współczynniki maleją dużo szybciej (jak $1/k^2$); rysunek~\ref{rys:przedluzenia}. Dokładnie: jeśli $y = (x[0],\dots,x[N-1],x[N-1],\dots,x[0])$ jest odbiciem lustrzanym długości $2N$, to rachunek z sumą dwóch wykładników daje
+\begin{equation}\label{eq:dct-przez-dft}
+\begin{gathered}
+  Y[k] = \sum_{n=0}^{2N-1} y[n]\,e^{-2\pi i kn/(2N)} = 2\,e^{\pi i k/(2N)}\sum_{n=0}^{N-1} x[n]\cos\frac{\pi k(2n+1)}{2N},\\
+  \text{czyli}\quad X_{\rm DCT}[k] = \frac{a_k}{2}\,e^{-\pi i k/(2N)}\,Y[k],\qquad k=0,\dots,N-1,
+\end{gathered}
+\end{equation}
+więc DCT-II to (przeskalowana) DFT sygnału odbitego. Tak też liczą ją szybkie biblioteki, kosztem $O(N\log N)$. W naszym przebiegu ($N=64$, $t\in[0,1]$) dla $k = 31$: $|{\rm DFT}|/\sqrt N \approx 0{,}064$, a $|{\rm DCT}| \approx 0{,}0021$, około 30 razy mniej. Pierwsze cztery współczynniki DCT zawierają ponad $99{,}6\%$ energii sygnału.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=2.3cm,y=1.25cm,font=\small]
+  % (a) przedłużenie okresowe
+  \draw[->,gray] (-1.15,0) -- (3.25,0) node[right,black] {$t$};
+  \draw[->,gray] (0,-0.1) -- (0,1.35);
+  \foreach \j in {-1,1,2} { \draw[thick,gray!60!blue!60,domain=\j:\j+1,samples=30] plot (\x,{(\x-\j)^2}); }
+  \draw[very thick,blue!80!black,domain=0:1,samples=30] plot (\x,{\x^2});
+  \foreach \j in {0,1,2} { \draw[very thick,red!80!black,densely dotted] (\j,0) -- (\j,1); \fill[red!80!black] (\j,0) circle[radius=1.4pt]; }
+  \foreach \t in {-1,0,1,2,3} { \draw[gray] (\t,0.04) -- (\t,-0.04) node[below,black,font=\scriptsize] {$\t$}; }
+  \draw[gray] (0.04,1) -- (-0.04,1) node[left,black,font=\scriptsize] {$1$};
+  \node[right,align=left,font=\footnotesize] at (3.5,0.65) {(a) przedłużenie\\ okresowe (DFT):\\ \textcolor{red!80!black}{skok o $1$}\\ w $t=0,1,2,\dots$};
+
+  % (b) przedłużenie symetryczne
+  \begin{scope}[yshift=-2.7cm]
+  \draw[->,gray] (-1.15,0) -- (3.25,0) node[right,black] {$t$};
+  \draw[->,gray] (0,-0.1) -- (0,1.35);
+  \draw[thick,gray!60!blue!60,domain=-1:0,samples=30] plot (\x,{(\x)^2});
+  \draw[thick,gray!60!blue!60,domain=1:2,samples=30] plot (\x,{(2-\x)^2});
+  \draw[thick,gray!60!blue!60,domain=2:3,samples=30] plot (\x,{(\x-2)^2});
+  \draw[very thick,blue!80!black,domain=0:1,samples=30] plot (\x,{\x^2});
+  \foreach \j in {1,3} { \fill[orange!90!black] (\j,1) circle[radius=1.8pt]; }
+  \foreach \j in {-1,1,3} { \draw[gray!60,dotted] (\j,0) -- (\j,1.25); }
+  \foreach \t in {-1,0,1,2,3} { \draw[gray] (\t,0.04) -- (\t,-0.04) node[below,black,font=\scriptsize] {$\t$}; }
+  \draw[gray] (0.04,1) -- (-0.04,1) node[left,black,font=\scriptsize] {$1$};
+  \node[right,align=left,font=\footnotesize] at (3.5,0.65) {(b) przedłużenie\\ symetryczne (DCT):\\ ciągłe, okres $2$;\\ \textcolor{orange!90!black}{tylko załamanie}\\ w $t=1,3,\dots$};
+  \end{scope}
+\end{tikzpicture}
+\caption{Sygnał $x(t)=t^2$ na $[0,1]$ (gruba linia) i jego przedłużenia, które niejawnie zakładają obie transformacje. (a)~DFT powtarza sygnał z okresem $1$: w każdej liczbie całkowitej funkcja skacze z $1$ do $0$, jak fala prostokątna, więc współczynniki maleją jak $1/k$. (b)~DCT-II odbija sygnał lustrzanie i powtarza z okresem $2$: funkcja jest ciągła, w $t=0$ nawet gładka ($x'(0)=0$), a w $t=1$ ma tylko załamanie (pochodna zmienia się z $2$ na $-2$). Brak skoku daje zanik $1/k^2$, a przez to załamanie zanik nie jest szybszy.}
+\label{rys:przedluzenia}
+\end{figure}
 
 \begin{zycie}[: ,,dzwonienie'' cyfrowego sygnału prostokątnego]
 Sygnał zegarowy w układzie cyfrowym to fala prostokątna. Każdy kabel i wzmacniacz przepuszcza tylko skończenie wiele harmonicznych, czyli w praktyce pokazuje sumę częściową $S_N f$. Na oscyloskopie widać wtedy przy każdym zboczu charakterystyczny przerzut i kilka zanikających oscylacji, takich jak na wykresie ,,Gibbs phenomenon: the overshoot does not vanish''. Szerszy pasmowo kabel (większe $N$) robi ten garb węższym, ale nie niższym.
